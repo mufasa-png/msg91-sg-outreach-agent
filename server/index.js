@@ -146,7 +146,7 @@ app.get('/connections', async (req, res) => {
         <p class="muted">${esc(a.purpose)}</p>
         ${!saved || !liveConn || expired ? `<button data-connect="${a.slug}">${saved ? 'Reconnect' : 'Connect'} ${esc(a.label)}</button>` : ''}
         ${a.slug === 'msg91' && saved ? msg91Picks(s) : ''}
-        ${a.slug === 'google-sheets' && saved ? sheetPick(s) : ''}
+        ${a.slug === 'google-sheets' && saved ? sheetPick() : ''}
       </div>`
   }).join('')
   res.send(
@@ -175,10 +175,12 @@ function msg91Picks(s) {
     ${p.inboxId ? `<table><tr><th>Owner</th><th>Hello agent</th><th></th></tr>${owners}</table>` : '<p class="muted">Pick the inbox first, then each owner\'s agent.</p>'}`
 }
 
-function sheetPick(s) {
-  const p = s.picks['google-sheets']
-  return `<h3>Picked once</h3>
-    <p>Spreadsheet: <b>${p.spreadsheetId ? esc(p.spreadsheetLabel) : 'not picked yet: it is created in slice 2, after you approve the columns'}</b></p>`
+function sheetPick() {
+  const id = process.env.SPREADSHEET_ID
+  return `<h3>The database</h3>
+    <p>${id
+      ? `<a href="https://docs.google.com/spreadsheets/d/${esc(id)}" target="_blank" rel="noopener">MSG91 Singapore Partner Pipeline</a>`
+      : '<b>No sheet set yet.</b>'}</p>`
 }
 
 app.get('/settings', (req, res) => {
