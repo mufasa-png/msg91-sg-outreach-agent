@@ -1,0 +1,89 @@
+name: Daily lead research
+
+on:
+  schedule:
+    # 06:00 IST (00:30 UTC), Monday to Wednesday
+    - cron: '30 0 * * 1-3'
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'How many new organisations to find'
+        default: '10'
+      dry_run:
+        description: 'Dry run: research only, send nothing to the app'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research
+  cancel-in-progress: false
+
+env:
+  APP_URL: https://msg91-sg-outreach.embarko.app
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Note the start time
+        run: echo "STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
+      - name: Get the organisations already in the sheet
+        env:
+          RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
+        run: |
+          mkdir -p research/out
+          curl -fsS --retry 3 --retry-delay 20 -H "Authorization: Bearer $RESEARCH_TOKEN" "$APP_URL/api/research/known" -o research/known.json
+          echo "Known organisations: $(node -e "console.log(require('./research/known.json').count)")"
+
+      - name: Write today's prompt
+        env:
+          COUNT: ${{ inputs.count || '10' }}
+        run: |
+          case "$COUNT" in ''|*[!0-9]*) echo "count must be a number"; exit 1;; esac
+          [ "$COUNT" -ge 1 ] && [ "$COUNT" -le 20 ] || { echo "count must be 1 to 20"; exit 1; }
+          sed "s/{{COUNT}}/$COUNT/" research/PROMPT.md > research/out/prompt.md
+
+      - name: Research with Claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            Read research/out/prompt.md and do exactly what it says.
+          claude_args: >-
+            --model claude-sonnet-5-5
+            --max-turns 120
+            --allowedTools "WebSearch,WebFetch,Read,Write,Glob,Grep"
+
+      - name: Check the batch and send it to the app
+        env:
+          RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: node scripts/research-post.js
+
+      - name: Keep the batch for 90 days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: research-${{ github.run_id }}
+          path: |
+            research/out/batch.json
+            research/known.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Tell the app the run failed
+        if: failure()
+        env:
+          RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer $RESEARCH_TOKEN" -H "content-type: application/json" \
+            -d "{\"error\":\"GitHub run ${{ github.run_id }} failed. See https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}\",\"startedAt\":\"$STARTED_AT\"}" \
+            "$APP_URL/api/research/failed" || true

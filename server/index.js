@@ -5,6 +5,8 @@ import { vsUser } from './viasocket.js'
 import { getState, update, addAudit, OWNERS } from './store.js'
 import { checkPassword, setSession, clearSession, requireLogin } from './auth.js'
 import { layout, esc, icon, empty } from './views.js'
+import { requireResearchToken, knownOrgs, ingestBatch, logRun } from './research.js'
+import { readRows } from './sheet.js'
 
 const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'APP_PASSWORD_HASH', 'SESSION_SECRET']
 const missing = REQUIRED_ENV.filter((k) => !process.env[k])
@@ -89,11 +91,47 @@ app.get('/logout', (req, res) => {
 })
 
 app.use('/static', express.static(fileURLToPath(new URL('../public', import.meta.url))))
+// ---------- research (GitHub Actions, token auth) ----------
+app.get('/api/research/known', requireResearchToken, async (req, res) => {
+  try { res.json(await knownOrgs()) } catch (e) { console.error('known failed:', e.message); res.status(502).json({ error: e.message }) }
+})
+app.post('/api/research/batch', requireResearchToken, express.json({ limit: '1mb' }), async (req, res) => {
+  try {
+    const result = await ingestBatch(req.body || {})
+    cache.leads = null
+    res.json(result)
+  } catch (e) {
+    console.error('batch failed:', e.message)
+    await logRun({ type: 'Research', startedAt: req.body?.startedAt || Date.now(), ok: false, error: 'App could not save the batch: ' + e.message }).catch(() => {})
+    res.status(502).json({ error: e.message })
+  }
+})
+app.post('/api/research/failed', requireResearchToken, async (req, res) => {
+  const why = String(req.body?.error || 'unknown').slice(0, 500)
+  addAudit('research', 'Research run failed: ' + why)
+  await logRun({ type: 'Research', startedAt: req.body?.startedAt || Date.now(), ok: false, error: why }).catch((e) => console.error(e.message))
+  res.json({ ok: true })
+})
+
+// Sheet reads are cached for a minute so pages stay fast.
+const cache = { leads: null, at: 0 }
+async function leadRows() {
+  if (cache.leads && Date.now() - cache.at < 60_000) return cache.leads
+  const [master, outreach] = await Promise.all([readRows('Partner Master'), readRows('Outreach')])
+  const out = Object.fromEntries(outreach.map((r) => [r['Org ID'], r]))
+  cache.leads = master.map((m) => ({ ...m, outreach: out[m['Org ID']] || null }))
+  cache.at = Date.now()
+  return cache.leads
+}
+
 app.use(requireLogin)
 
 // ---------- pages ----------
-app.get('/', (req, res) => {
+app.get('/', async (req, res) => {
   const s = getState()
+  let leads = []
+  try { leads = await leadRows() } catch (e) { console.error('dashboard read failed:', e.message) }
+  const real = leads.filter((r) => r['Fit Tier'] !== 'Drop')
   const p = s.picks.msg91
   const stat = (ic, num, lbl) => `<div class="card stat"><div class="stat-ic">${icon(ic)}</div><div><div class="num">${num}</div><div class="lbl">${lbl}</div></div></div>`
   const check = (done, what, note, wait = false) =>
@@ -114,7 +152,7 @@ app.get('/', (req, res) => {
       ${s.settings.testMode ? `<div class="banner test">${icon('flask')}<span><b>Test mode is on.</b> Every mail goes to the owners' own test inboxes, never to real contacts.</span><a href="/settings">Settings</a></div>` : ''}
       ${s.settings.pauseAllSending ? `<div class="banner paused">${icon('pause')}<span><b>All sending is paused.</b></span><a href="/settings">Resume</a></div>` : ''}
       <div class="grid g4">
-        ${stat('leads', '0', 'Organisations found')}
+        ${stat('leads', real.length, 'Organisations found')}
         ${stat('approvals', '0', 'Waiting for approval')}
         ${stat('mail', '0', 'Mails sent')}
         ${stat('reply', '0', 'Replies')}
@@ -139,7 +177,7 @@ app.get('/', (req, res) => {
       <div class="card" style="margin-top:18px">
         <div class="card-head"><h2>Owners</h2><span class="muted small">Leads go round robin; one sender per organisation</span></div>
         <div class="grid g3">
-          ${OWNERS.map((o, i) => `<div class="owner"><span class="avatar ${avatars[i]}">${esc(o.short[0])}</span><div><b>${esc(o.name)}</b><div class="muted small">0 organisations</div></div></div>`).join('')}
+          ${OWNERS.map((o, i) => `<div class="owner"><span class="avatar ${avatars[i]}">${esc(o.short[0])}</span><div><b>${esc(o.name)}</b><div class="muted small">${real.filter((r) => r.Owner === o.short).length} organisations</div></div></div>`).join('')}
         </div>
       </div>`, { subtitle: 'MSG91 Startup Program partner outreach in Singapore' })
   )
@@ -287,8 +325,6 @@ app.post('/settings/pause', (req, res) => {
 })
 
 for (const [path, title, ic, sub, head, text] of [
-  ['/leads', 'Leads', 'leads', 'Singapore organisations found by the daily research',
-    'No organisations yet', 'Research runs at 06:00 India time, Monday to Wednesday, and adds 10 organisations a day. They appear here and in the Partner Master tab.'],
   ['/approvals', 'Approvals', 'approvals', 'Approve, edit or reject each mail before it goes out',
     'Nothing to approve', 'Mail 1 drafts arrive at 07:15 India time, follow-ups at 16:00 the day before. Approve by 11:15; approved mails go out from 11:30.'],
   ['/alerts', 'Alerts', 'alerts', 'Replies, out-of-office notes, bounces and failures',
@@ -296,6 +332,33 @@ for (const [path, title, ic, sub, head, text] of [
 ]) {
   app.get(path, (req, res) => res.send(layout(title, empty(ic, head, text), { subtitle: sub })))
 }
+
+app.get('/leads', async (req, res) => {
+  let rows = []
+  let err = ''
+  try { rows = await leadRows() } catch (e) { err = e.message }
+  const tierPill = (t) => `<span class="pill ${t === 'High' ? 'on' : t === 'Medium' ? 'warn' : t === 'Drop' ? 'off' : 'blue'}">${esc(t)}</span>`
+  const body = err
+    ? `<div class="banner paused">${icon('alerts')}<span>Could not read the sheet: ${esc(err)}</span></div>`
+    : !rows.length
+      ? empty('leads', 'No organisations yet', 'Research runs at 06:00 India time, Monday to Wednesday, and adds 10 organisations a day. They appear here and in the Partner Master tab.')
+      : `<div class="card"><table>
+          <tr><th>ID</th><th>Organisation</th><th>Type</th><th>Tier</th><th>Owner</th><th>Stage</th><th>Found</th></tr>
+          ${rows.slice().reverse().map((r) => `<tr>
+            <td>${esc(r['Org ID'])}</td>
+            <td><b>${esc(r.Organisation)}</b><div class="muted small">${esc(r['Programme / unit'] || '')}</div>
+              <details class="small"><summary>Research</summary>
+                <p>${esc(r['Fit Reason'])}</p>
+                <p><b>Audience:</b> ${esc(r['Target audience'])}<br><b>Detail for Mail 1:</b> ${esc(r['Programme detail'])}</p>
+                <p><b>Contact:</b> ${esc(r['Public email / contact form'])}</p>
+                <p>${String(r.Source || '').split(';').map((u) => u.trim()).filter((u) => /^https?:/.test(u)).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, '').slice(0, 60))}</a>`).join('<br>')}</p>
+              </details></td>
+            <td>${esc(r.Type)}</td><td>${tierPill(r['Fit Tier'])}</td><td>${esc(r.Owner || '–')}</td>
+            <td>${r.outreach ? esc(r.outreach['Org Stage']) : '<span class="muted">Dropped</span>'}</td>
+            <td class="muted small">${esc(r['Found on'])}</td></tr>`).join('')}
+        </table></div>`
+  res.send(layout('Leads', body, { subtitle: `${rows.filter((r) => r['Fit Tier'] !== 'Drop').length} organisations found by the daily research` }))
+})
 
 app.get('/runlog', (req, res) => {
   const a = getState().audit
