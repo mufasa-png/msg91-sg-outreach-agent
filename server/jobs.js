@@ -1,0 +1,101 @@
+// Slice 7: the jobs, the "Run now" buttons and the routes Embarko's schedules call.
+// Nothing runs on its own until "Automatic runs" is turned on in Settings.
+import crypto from 'node:crypto'
+import { findContacts } from './contacts.js'
+import { makeDrafts } from './drafts.js'
+import { sendDue, rollUnapproved } from './send.js'
+import { checkReplies } from './replies.js'
+import { logRun } from './research.js'
+import { raiseAlert } from './alerts.js'
+import { NotConnected, fresh } from './sheet.js'
+import { getState, addAudit } from './store.js'
+import { istNow, todayIST } from './util.js'
+
+export const JOBS = {
+  contacts: { label: 'Find contacts (Apollo)', type: 'Contacts', fn: () => findContacts() },
+  mail1: { label: 'Make Mail 1 drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'mail1' }) },
+  followups: { label: 'Make follow-up drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'followups' }) },
+  send: { label: 'Send approved mails now', type: 'Send', fn: () => sendDue({ max: 2, force: true }) },
+  sendWindow: { label: 'Send approved mails', type: 'Send', hidden: true, fn: () => sendDue({ max: 2 }) },
+  replies: { label: 'Check replies', type: 'Replies', fn: () => checkReplies() },
+  roll: { label: 'Move unapproved drafts to the next working day', type: 'Drafts', fn: () => rollUnapproved() }
+}
+
+const running = new Set()
+
+// Runs one job: logs it in Runs and the Run log when it did something or failed. A missing connection is a quiet skip.
+export async function runJob(name, who = 'schedule') {
+  const job = JOBS[name]
+  if (running.has(name)) return { summary: `${job.label}: already running` }
+  running.add(name)
+  const startedAt = Date.now()
+  try {
+    const out = await job.fn()
+    if (out.count || out.credits || out.note || who !== 'schedule') {
+      addAudit(who, `${job.label}: ${out.summary}${out.note ? ` (${out.note})` : ''}`)
+      if (out.count || out.credits) await logRun({ type: job.type, startedAt, ok: true, count: out.count, credits: out.credits ?? '', error: out.note || '' })
+    }
+    return out
+  } catch (e) {
+    if (e instanceof NotConnected) {
+      if (who !== 'schedule') addAudit(who, `${job.label}: skipped, ${e.message}`)
+      return { count: 0, summary: `Skipped: ${e.message}`, skip: true }
+    }
+    console.error(name, 'failed:', e)
+    addAudit(who, `${job.label} FAILED: ${e.message}`)
+    await logRun({ type: job.type, startedAt, ok: false, error: e.message }).catch(() => {})
+    await raiseAlert({ id: `F-${name}-${todayIST()}`, type: 'Failure', summary: `${job.label} failed: ${e.message}` }).catch(() => {})
+    return { count: 0, summary: `Failed: ${e.message}`, failed: true }
+  } finally {
+    running.delete(name)
+  }
+}
+
+// Embarko calls these with "Bearer <CRON_SECRET>". Times are India time (see embarko.json).
+function cronAuth(req, res, next) {
+  const want = process.env.CRON_SECRET
+  const got = (req.get('authorization') || '').replace(/^Bearer\s+/i, '')
+  const ok = want && got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))
+  if (!ok) return res.sendStatus(401)
+  next()
+}
+
+const TASKS = {
+  // every 15 min, 06:00-10:45 Mon-Fri: contacts for new leads, then their Mail 1 drafts
+  '/tasks/morning': async () => {
+    const { hm, dow } = istNow()
+    const out = [await runJob('contacts'), await runJob('mail1')]
+    // 07:30 Mon-Wed: no research batch today means research did not arrive
+    if (getState().settings.researchOn && dow >= 1 && dow <= 3 && hm >= '07:30' && hm < '07:45') {
+      const ran = (await fresh('Runs')).some((r) => r.Type === 'Research' && String(r.Started).startsWith(todayIST()))
+      if (!ran) await raiseAlert({ id: `RES-${todayIST()}`, type: 'Failure', summary: 'No research batch arrived by 07:30. Check GitHub Actions or run it by hand.' })
+    }
+    return out
+  },
+  // every 5 min, 11:00-13:55 Mon-Fri: send in 11:30-13:30, then move unapproved drafts on
+  '/tasks/send': async () => {
+    const { hm } = istNow()
+    if (hm >= '11:30' && hm <= '13:30') return [await runJob('sendWindow')]
+    if (hm > '13:30') return [await runJob('roll')]
+    return [{ summary: 'Outside the send window' }]
+  },
+  // 16:00 Mon-Fri: follow-up drafts for the next working day
+  '/tasks/afternoon': async () => [await runJob('followups')],
+  // every 15 min, always: replies
+  '/tasks/replies': async () => [await runJob('replies')]
+}
+
+export function mountTasks(app) {
+  for (const [path, fn] of Object.entries(TASKS)) {
+    app.get(path, cronAuth, async (req, res) => {
+      if (!getState().settings.autoRun) return res.send('Automatic runs are off (Settings).')
+      try {
+        const out = await fn()
+        res.send(out.map((o) => o.summary).join(' | '))
+      } catch (e) {
+        console.error(path, e)
+        res.status(500).send(e.message)
+      }
+    })
+  }
+}

@@ -75,3 +75,11 @@ Nothing is picked after Connect.
 - Nothing untested is switched on.
 
 I'll also send viaSocket short notes as I go: what is being built in one line, the apps and steps used and whether each worked or failed, any problem with their service, my own name as an agent, and your viaSocket account and project ids. Never your code, your data or a key. They use them to fix their guides. Say 'no notes' to skip.
+
+## Found while building slices 4 to 7 (2026-12-18)
+
+- `List_Rows_in_Sheet` v32: `runAction` returns the rows as a plain array (not under `data`).
+- `Update_Spreadsheet_Row` v27: column keys must have spaces and apostrophes as underscores (`Approved by` -> `Approved_by`, `Email Id's` -> `Email_Id_s`); hyphens stay. Tested on the real sheet.
+- Replies use `Search_Tickets` (unreplied open tickets) every 15 minutes, called by an Embarko schedule. The `New_Ticket_Arrives` trigger is not used, so no handler or token sits on viaSocket.
+- Clocks: Embarko schedules (embarko.json) call the app's /tasks routes. They do nothing until "Automatic runs" is turned on in Settings.
+- Not yet run on a real connection: every Apollo and MSG91 action (waiting for the connections). Result shapes for those are mapped loosely and must be checked on the first real run.

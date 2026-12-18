@@ -1,0 +1,75 @@
+// Slice 5: drafts. Templates are filled in code (no AI), unchanged except for the [placeholders].
+// A draft with any placeholder left unfilled is saved with an error and cannot be approved until edited.
+import { renderEmail, agentRules } from '../mail-templates/msg91_outreach_templates.js'
+import { fresh, addRows } from './sheet.js'
+import { raiseAlert } from './alerts.js'
+import { getState, OWNERS } from './store.js'
+import { todayIST, nextWorkingDay, orgName, firstName, isTrue } from './util.js'
+
+export const STEP_TEMPLATE = Object.fromEntries(agentRules.sequence.map((k, i) => [i + 1, k])) // 1 initial ... 5 finalFollowUp4
+const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
+export const ownerByShort = (s) => OWNERS.find((o) => o.short === s)
+
+// [text] not followed by "(" is a placeholder; [text](url) is a link.
+export const unfilled = (text) => [...String(text).matchAll(/\[([^\]\n]+)\](?!\()/g)].map((m) => m[0])
+
+const usable = (c) => c.Email && !['bounced', 'left'].includes(c['Email status'])
+
+export function buildDraft({ step, outreach, master, contacts, mail1Subject }) {
+  const owner = ownerByShort(outreach.Owner)
+  const to = contacts.find((c) => c.Role === 'To' && usable(c))
+  if (!to) return { error: 'no usable To contact' }
+  const cc = contacts.filter((c) => usable(c) && c.Email !== to.Email && (c.Role === 'Cc' || (c.Role === 'Senior Cc' && step >= 4)))
+  const values = {
+    Organisation: orgName(master.Organisation),
+    'target audience': String(master['Target audience'] || '').trim(),
+    'one specific, relevant detail about their programme': String(master['Programme detail'] || '').trim().replace(/\.$/, ''),
+    'SENDER NAME': owner?.name || '',
+    // followUp3 asks for this; the wording matches the other templates.
+    'relevant partnerships or founder benefits': 'startup partnerships or founder benefits'
+  }
+  const fn = firstName(to.Name)
+  if (fn) values['First Name'] = fn
+  if (step > 1 && mail1Subject) values['Original subject'] = mail1Subject
+  for (const k of Object.keys(values)) if (!values[k]) delete values[k]
+  const { subject, body } = renderEmail(STEP_TEMPLATE[step], values)
+  const gaps = [...new Set([...unfilled(subject), ...unfilled(body)])]
+  return { to: to.Email, cc: [...new Set(cc.map((c) => c.Email.toLowerCase()))].join(', '), subject, body, gaps }
+}
+
+// mode: 'mail1' (same morning, due today) or 'followups' (16:00, due next working day).
+export async function makeDrafts({ mode }) {
+  const st = getState().settings
+  const today = todayIST()
+  const limit = mode === 'mail1' ? today : nextWorkingDay(today, st.holidays)
+  const [outreach, masterRows, contacts, mails] = await Promise.all([fresh('Outreach'), fresh('Partner Master'), fresh('Contacts'), fresh('Mails')])
+  const master = Object.fromEntries(masterRows.map((m) => [m['Org ID'], m]))
+  const have = new Set(mails.map((m) => m['Mail ID']))
+  const rows = []
+  const blocked = []
+
+  for (const o of outreach) {
+    if (isTrue(o['Do not contact']) || STOPPED.includes(o['Org Stage'])) continue
+    const step = Number((String(o['Next mail'] || '').match(/^Mail ([1-5])$/) || [])[1])
+    if (!step || (mode === 'mail1') !== (step === 1)) continue
+    const due = [o['Next mail date'], o['Hold until']].filter(Boolean).sort().pop() || today
+    if (due > limit) continue
+    const id = `${o['Org ID']}-M${step}`
+    if (have.has(id) || !master[o['Org ID']]) continue
+    have.add(id)
+    const mail1 = mails.find((m) => m['Mail ID'] === `${o['Org ID']}-M1`)
+    const d = buildDraft({ step, outreach: o, master: master[o['Org ID']], contacts: contacts.filter((c) => c['Org ID'] === o['Org ID']), mail1Subject: o['Mail 1 subject'] || mail1?.Subject })
+    if (d.error) { blocked.push(`${o['Org ID']} (${d.error})`); continue }
+    if (d.gaps.length) blocked.push(`${id} needs ${d.gaps.join(', ')}`)
+    rows.push({
+      'Mail ID': id, 'Org ID': o['Org ID'], Step: `Mail ${step}`, Sender: o.Owner, To: d.to, Cc: d.cc,
+      Subject: d.subject, Body: d.body, Status: 'Draft', 'Due date': due < today ? today : due,
+      'Test mode': st.testMode ? 'Yes' : 'No', Error: d.gaps.length ? `Fill before approving: ${d.gaps.join(', ')}` : ''
+    })
+  }
+  if (rows.length) await addRows('Mails', rows)
+  if (blocked.length) {
+    await raiseAlert({ id: `D-${mode}-${today}`, type: 'Failure', summary: `Drafts that need a person: ${blocked.join('; ')}` })
+  }
+  return { count: rows.length, summary: `${rows.length} ${mode === 'mail1' ? 'Mail 1' : 'follow-up'} drafts`, note: blocked.join('; ') }
+}

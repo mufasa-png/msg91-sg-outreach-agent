@@ -1,0 +1,198 @@
+// Slice 4: contacts for each new lead, following CONTACT-FINDING-PLAYBOOK.md.
+// Free Apollo people search on the org's domain, pick the best To and Cc by title, reveal only those two.
+// Never guesses an email. Counts every reveal against the daily and weekly credit caps.
+import { fresh, addRows, updateRow, run } from './sheet.js'
+import { raiseAlert } from './alerts.js'
+import { getState } from './store.js'
+import { todayIST, istNow, addDays, domainOf, firstEmail, PERSONAL, isTrue } from './util.js'
+
+const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
+
+// Title scoring: who would own or route a startup-programme partnership.
+const GOOD = [
+  [/partnership/i, 10], [/ecosystem/i, 9], [/(programme|program)\s*(manager|director|lead|head)/i, 9],
+  [/incubat|accelerat/i, 8], [/startup|start-up/i, 7], [/portfolio/i, 7], [/platform/i, 6],
+  [/community/i, 6], [/venture/i, 5], [/innovation|enterprise development/i, 5], [/(programme|program)/i, 4],
+  [/(managing|founding|general)\s+partner/i, 6], [/founder|co-founder/i, 3]
+]
+const RANK = [[/\b(head|director|lead|vp|vice president|chief)\b/i, 3], [/\bmanager\b/i, 2], [/\b(associate|executive|officer|analyst)\b/i, 1]]
+const BAD = /\b(marketing|finance|financial|accountant|accounting|hr|human resources|talent|recruit|admin|legal|counsel|engineer|developer|designer|intern|assistant|procurement|it support)\b/i
+export const SENIOR = /\b(founder|co-founder|ceo|chief|managing director|executive director|managing partner|founding partner|general partner|director|head)\b/i
+
+export function scoreTitle(title, loc = '') {
+  const t = String(title || '')
+  if (!t) return -1
+  let s = Math.max(0, ...GOOD.map(([re, w]) => (re.test(t) ? w : 0))) // best match, so one word is not counted twice
+  if (s === 0 && BAD.test(t)) return -1
+  s += RANK.reduce((n, [re, w]) => n + (re.test(t) ? w : 0), 0)
+  if (/singapore/i.test(loc)) s += 2
+  return s
+}
+
+const personLoc = (p) => [p.city, p.state, p.country, p.present_raw_address, p.location].filter(Boolean).join(' ')
+const personName = (p) => [p.first_name, p.last_name || p.last_name_obfuscated].filter(Boolean).join(' ').trim() || p.name || ''
+
+// Answers from Apollo through viaSocket are mapped loosely: the action has no sample result on record.
+const peopleOf = (r) => r?.people || r?.contacts || r?.data?.people || r?.data?.contacts || (Array.isArray(r) ? r : [])
+const matchOf = (r) => r?.person || r?.matches?.[0] || r?.people?.[0] || r?.data?.person || r?.data?.matches?.[0] || (r?.email !== undefined ? r : null)
+
+// Credits used, from the Runs tab (Contacts runs record their credits).
+export async function creditsUsed() {
+  const runs = await fresh('Runs')
+  const today = todayIST()
+  const d = istNow()
+  const weekStart = addDays(today, -((d.dow + 6) % 7)) // Monday
+  let day = 0
+  let week = 0
+  for (const r of runs) {
+    if (r.Type !== 'Contacts') continue
+    const n = Number(r['Apollo credits']) || 0
+    const on = String(r.Started || '').slice(0, 10)
+    if (on === today) day += n
+    if (on >= weekStart) week += n
+  }
+  return { day, week }
+}
+
+class Budget {
+  constructor(used, st) { this.day = used.day; this.week = used.week; this.st = st; this.spent = 0 }
+  canSpend() { return this.day + 1 <= this.st.apolloCreditsPerDay && this.week + 1 <= this.st.apolloCreditsPerWeek }
+  spend() { this.day++; this.week++; this.spent++ }
+}
+
+async function reveal(candidate, orgDomain, budget) {
+  if (!budget.canSpend()) return { capped: true }
+  budget.spend()
+  const r = await run('apollo', 'Find_People_by_Identifiers', 'v2', { details: { id: String(candidate.id) }, reveal_personal_emails: false })
+  const p = matchOf(r)
+  if (!p) return { none: true }
+  const email = String(p.email || '').toLowerCase()
+  const status = String(p.email_status || '').toLowerCase()
+  const current = (p.employment_history || []).find((e) => e.current)
+  const pDomain = domainOf(p.organization?.primary_domain || p.organization?.website_url || '')
+  const left = current && pDomain && orgDomain && pDomain !== orgDomain && !pDomain.endsWith('.' + orgDomain) && !orgDomain.endsWith('.' + pDomain)
+  return {
+    name: personName(p) || personName(candidate),
+    title: p.title || candidate.title || '',
+    linkedin: p.linkedin_url || '',
+    email: !email || /not_unlocked|domain\.com$/.test(email) || PERSONAL.test(email) ? '' : email,
+    status: left ? 'left' : status === 'verified' ? 'verified' : /accept|catch/.test(status) ? 'catch-all' : status ? 'unverified' : '',
+    based: personLoc(p)
+  }
+}
+
+// Finds To + Cc for one lead. Returns rows for the Contacts tab and a note.
+async function contactsForLead(master, budget) {
+  const orgId = master['Org ID']
+  const domain = domainOf(master.Website)
+  const out = []
+  const notes = []
+  let candidates = []
+  if (domain) {
+    const r = await run('apollo', 'Search_People_by_Filters', 'v3', {
+      employer_filters: { q_organization_domains_list: domain },
+      pagination_settings: { page: 1, per_page: 100 }
+    })
+    candidates = peopleOf(r)
+      .map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p)) }))
+      .filter((p) => p.id && p.score > 0)
+      .sort((a, b) => b.score - a.score)
+  } else notes.push('no website domain')
+
+  for (const c of candidates) {
+    if (out.length >= 2) break
+    const got = await reveal(c, domain, budget)
+    if (got.capped) { notes.push('credit cap reached'); break }
+    if (got.none || !got.email) continue
+    if (got.status === 'left') { notes.push(`${got.name} has left`); continue }
+    if (got.status === 'unverified') { notes.push(`${got.name}: email not verified, not used`); continue }
+    if (out.some((o) => o.Email === got.email)) continue
+    out.push({
+      'Org ID': orgId, Name: got.name, Title: got.title + (got.based && !/singapore/i.test(got.based) ? ` (based in ${got.based})` : ''),
+      Email: got.email, Role: out.length === 0 ? 'To' : 'Cc', LinkedIn: got.linkedin, Source: 'Apollo',
+      'Email status': got.status, 'Found on': todayIST(), 'Apollo credits used': 1
+    })
+  }
+
+  if (!out.length) {
+    const pub = firstEmail(master['Public email / contact form'])
+    if (pub && !PERSONAL.test(pub)) {
+      out.push({ 'Org ID': orgId, Name: '', Title: 'Public inbox', Email: pub, Role: 'To', LinkedIn: '', Source: 'Public', 'Email status': '', 'Found on': todayIST(), 'Apollo credits used': 0 })
+      notes.push(`public email only, Hunter check: ${domain || 'no domain'}`)
+    } else notes.push(`no contact found, Hunter check: ${domain || 'no domain'}`)
+  }
+  return { rows: out, notes }
+}
+
+// Senior Cc for Mail 4 ("Hi [First Name] and [Organisation] team"): one senior person not on the thread yet.
+async function seniorFor(master, have, budget) {
+  const domain = domainOf(master.Website)
+  if (!domain) return { notes: ['no domain for senior Cc'] }
+  const r = await run('apollo', 'Search_People_by_Filters', 'v3', {
+    employer_filters: { q_organization_domains_list: domain },
+    person_filters: { person_seniorities: ['owner', 'founder', 'c_suite', 'partner', 'vp', 'head', 'director'] },
+    pagination_settings: { page: 1, per_page: 50 }
+  })
+  const haveNames = new Set(have.map((c) => c.Name.toLowerCase().split(' ')[0]))
+  const pick = peopleOf(r).filter((p) => p.id && SENIOR.test(p.title || '') && !haveNames.has(String(p.first_name || '').toLowerCase()))
+  for (const c of pick.slice(0, 2)) {
+    const got = await reveal(c, domain, budget)
+    if (got.capped) return { notes: ['credit cap reached'] }
+    if (!got.email || got.status === 'left' || got.status === 'unverified' || have.some((h) => h.Email === got.email)) continue
+    return {
+      row: { 'Org ID': master['Org ID'], Name: got.name, Title: got.title, Email: got.email, Role: 'Senior Cc', LinkedIn: got.linkedin, Source: 'Apollo', 'Email status': got.status, 'Found on': todayIST(), 'Apollo credits used': 1 },
+      notes: []
+    }
+  }
+  return { notes: ['no suitable senior person; thread kept as it is'] }
+}
+
+const emailCell = (cs) => cs.filter((c) => c.Email).map((c) => `${c.Email} (${[c.Name, c.Title].filter(Boolean).join(', ') || c.Role})`).join('\n')
+
+// The job. deadline keeps it inside Embarko's 5-minute call limit.
+export async function findContacts({ deadline = Date.now() + 4 * 60_000 } = {}) {
+  const st = getState().settings
+  const [outreach, masterRows, contacts] = await Promise.all([fresh('Outreach'), fresh('Partner Master'), fresh('Contacts')])
+  const master = Object.fromEntries(masterRows.map((m) => [m['Org ID'], m]))
+  const byOrg = (id) => contacts.filter((c) => c['Org ID'] === id)
+  const budget = new Budget(await creditsUsed(), st)
+  let leads = 0
+  const notes = []
+
+  const live = outreach.filter((o) => !isTrue(o['Do not contact']) && !STOPPED.includes(o['Org Stage']))
+  // 1. New leads with no contacts yet.
+  for (const o of live.filter((x) => x['Org Stage'] === 'New' && !byOrg(x['Org ID']).length)) {
+    if (Date.now() > deadline) { notes.push('time limit: the rest next run'); break }
+    const m = master[o['Org ID']]
+    if (!m) continue
+    const { rows, notes: n } = await contactsForLead(m, budget)
+    if (rows.length) await addRows('Contacts', rows)
+    await updateRow('Outreach', o._rowNumber, {
+      "Email Id's": emailCell(rows), LinkedIn: rows.find((r) => r.LinkedIn)?.LinkedIn,
+      'Stage Note': n.join('; ') || `Contacts found: ${rows.length}`
+    })
+    if (n.some((x) => /Hunter check/.test(x))) {
+      await raiseAlert({ id: `C-${o['Org ID']}`, orgId: o['Org ID'], type: 'Failure', summary: `${m.Organisation}: ${n.join('; ')}` })
+    }
+    leads++
+    if (n.includes('credit cap reached')) { notes.push('Apollo credit cap reached'); break }
+  }
+  // 2. Senior Cc for leads whose next mail is Mail 4.
+  for (const o of live.filter((x) => x['Next mail'] === 'Mail 4')) {
+    if (Date.now() > deadline || !budget.canSpend()) break
+    const have = byOrg(o['Org ID'])
+    if (have.some((c) => c.Role === 'Senior Cc') || /senior Cc/i.test(o['Stage Note'] || '')) continue
+    const m = master[o['Org ID']]
+    if (!m) continue
+    const { row, notes: n } = await seniorFor(m, have, budget)
+    if (row) await addRows('Contacts', [row])
+    await updateRow('Outreach', o._rowNumber, { 'Stage Note': row ? `Senior Cc added: ${row.Name}` : `No senior Cc: ${n.join('; ')}` })
+    leads++
+  }
+
+  const capPct = Math.max(budget.day / st.apolloCreditsPerDay, budget.week / st.apolloCreditsPerWeek)
+  if (capPct >= 0.8) {
+    await raiseAlert({ id: `CAP-${todayIST()}`, type: 'Failure', summary: `Apollo credits at ${Math.round(capPct * 100)}% of the cap (today ${budget.day}/${st.apolloCreditsPerDay}, week ${budget.week}/${st.apolloCreditsPerWeek}).` })
+  }
+  return { count: leads, credits: budget.spent, summary: `${leads} leads checked, ${budget.spent} Apollo credits`, note: notes.join('; ') }
+}

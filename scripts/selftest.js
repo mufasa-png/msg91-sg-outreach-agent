@@ -1,0 +1,78 @@
+// Offline checks of the agent logic. No network, no sheet, no sends.
+// Run: VIASOCKET_ORG_ID=0 VIASOCKET_PROJECT_ID=x VIASOCKET_EMBED_SECRET=x node scripts/selftest.js (dummy ids; nothing calls viaSocket)
+import assert from "node:assert/strict"
+import { followUpDate, nextWorkingDay, orgName, istNow } from '../server/util.js'
+import { scoreTitle } from '../server/contacts.js'
+import { buildDraft, unfilled } from '../server/drafts.js'
+import { classify, returnDate } from '../server/replies.js'
+import { toHtml, outgoing } from '../server/send.js'
+
+let n = 0
+const ok = (name, fn) => { fn(); n++; console.log('ok', name) }
+
+ok('every 2nd day, weekend moves to Monday', () => {
+  assert.equal(followUpDate('2027-01-04', 2), '2027-01-06') // Mon -> Wed
+  assert.equal(followUpDate('2027-01-06', 2), '2027-01-08') // Wed -> Fri
+  assert.equal(followUpDate('2027-01-08', 2), '2027-01-11') // Fri -> Sun -> Mon
+  assert.equal(followUpDate('2027-01-07', 2), '2027-01-11') // Thu -> Sat -> Mon
+  assert.equal(nextWorkingDay('2027-01-08'), '2027-01-11')
+  assert.equal(followUpDate('2027-01-04', 2, ['2027-01-06']), '2027-01-07')
+})
+ok('India time', () => assert.equal(istNow(Date.parse('2026-12-21T00:30:00Z')).hm, '06:00'))
+ok('org name drops the short form', () => assert.equal(orgName('Enterprise Singapore (EnterpriseSG)'), 'Enterprise Singapore'))
+ok('titles: programme owners beat marketing', () => {
+  assert.ok(scoreTitle('Head of Partnerships') > scoreTitle('Programme Manager'))
+  assert.ok(scoreTitle('Startup Programme Manager', 'Singapore') > scoreTitle('Startup Programme Manager', 'London'))
+  assert.equal(scoreTitle('Marketing Manager'), -1)
+  assert.ok(scoreTitle('Partnerships and Marketing Lead') > 0)
+})
+
+const master = { Organisation: 'Example Hub (EH)', 'Target audience': 'early-stage deep-tech founders', 'Programme detail': 'its 12-week Launchpad cohort that opened in October 2026.' }
+const contacts = [
+  { Role: 'To', Name: 'Alex Tan', Email: 'alex@example.sg', 'Email status': 'verified' },
+  { Role: 'Cc', Name: 'Bea Lim', Email: 'bea@example.sg', 'Email status': 'verified' },
+  { Role: 'Senior Cc', Name: 'Chen Wei', Email: 'chen@example.sg', 'Email status': 'verified' },
+  { Role: 'Cc', Name: 'Old', Email: 'old@example.sg', 'Email status': 'bounced' }
+]
+ok('Mail 1 fills every placeholder and keeps the template', () => {
+  const d = buildDraft({ step: 1, outreach: { Owner: 'Aditi' }, master, contacts })
+  assert.deepEqual(d.gaps, [])
+  assert.equal(d.subject, 'MSG91 Startup Program for Example Hub startups')
+  assert.match(d.body, /^Hi Alex,\n\nI came across Example Hub's work supporting early-stage deep-tech founders, particularly its 12-week Launchpad cohort that opened in October 2026\.\n/)
+  assert.match(d.body, /Best regards,\nAditi Sharma\nPartnerships, MSG91$/)
+  assert.equal(d.to, 'alex@example.sg')
+  assert.equal(d.cc, 'bea@example.sg')
+})
+ok('follow-ups reply in thread; senior Cc joins at Mail 4', () => {
+  const d2 = buildDraft({ step: 2, outreach: { Owner: 'Shristi' }, master, contacts, mail1Subject: 'MSG91 Startup Program for Example Hub startups' })
+  assert.equal(d2.subject, 'Re: MSG91 Startup Program for Example Hub startups')
+  assert.equal(d2.cc, 'bea@example.sg')
+  const d4 = buildDraft({ step: 4, outreach: { Owner: 'Divyansh' }, master, contacts, mail1Subject: 'S' })
+  assert.deepEqual(d4.gaps, [])
+  assert.equal(d4.cc, 'bea@example.sg, chen@example.sg')
+  assert.match(d4.body, /^Hi Alex and Example Hub team,/)
+  assert.match(d4.body, /handles startup partnerships or founder benefits/)
+})
+ok('a public inbox with no name leaves [First Name] for a person to fill', () => {
+  const d = buildDraft({ step: 1, outreach: { Owner: 'Aditi' }, master, contacts: [{ Role: 'To', Name: '', Email: 'hello@example.sg' }] })
+  assert.deepEqual(d.gaps, ['[First Name]'])
+})
+ok('links are not placeholders', () => assert.deepEqual(unfilled('see [here](https://x.y) and [Name]'), ['[Name]']))
+ok('reply sorting', () => {
+  assert.equal(classify({ from: 'mailer-daemon@googlemail.com', subject: 'Delivery Status Notification (Failure)', text: '' }), 'Bounce')
+  assert.equal(classify({ from: 'a@x.sg', subject: 'Automatic reply: MSG91', text: 'I am out of office until 5 January' }), 'Out of office')
+  assert.equal(classify({ from: 'a@x.sg', subject: 'Re: MSG91', text: 'Not interested, thanks.' }), 'Unsubscribe')
+  assert.equal(classify({ from: 'a@x.sg', subject: 'Re: MSG91', text: 'Please reach out to jo@x.sg who handles this.' }), 'Referral')
+  assert.equal(classify({ from: 'a@x.sg', subject: 'Re: MSG91', text: 'Sounds good, Tuesday works.' }), 'Reply')
+  assert.equal(returnDate('back on 5 January 2027', '2026-12-28'), '2027-01-06')
+  assert.equal(returnDate('away for a bit', '2026-12-28'), '2027-01-04')
+})
+ok('HTML links and test-mode rewrite', () => {
+  assert.equal(toHtml('Hi A,\n\nYou can [pick a time](https://c.com/x).\nThanks'), '<p>Hi A,</p><p>You can <a href="https://c.com/x">pick a time</a>.<br>Thanks</p>')
+  const st = { testMode: true, mailFormat: 'html', testInboxes: { aditi: 'aditisharma@viasocket.com' } }
+  const o = outgoing({ Sender: 'Aditi', To: 'alex@example.sg', Cc: 'bea@example.sg', Body: 'Hi' }, st)
+  assert.equal(o.to, 'aditisharma@viasocket.com')
+  assert.equal(o.cc, '')
+  assert.match(o.content, /TEST: would go to alex@example.sg, Cc: bea@example.sg/)
+})
+console.log(`\n${n} checks passed`)

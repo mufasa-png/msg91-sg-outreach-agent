@@ -1,0 +1,63 @@
+// Small shared helpers: India time, working days, names and emails.
+
+const IST_MS = 5.5 * 3600 * 1000
+const pad = (n) => String(n).padStart(2, '0')
+
+// The current date and time in India, as plain parts.
+export function istNow(at = Date.now()) {
+  const d = new Date(at + IST_MS)
+  return {
+    date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
+    hm: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`,
+    dow: d.getUTCDay() // 0 Sun ... 6 Sat
+  }
+}
+export const istStamp = (at = Date.now()) => { const n = istNow(at); return `${n.date} ${n.hm}` }
+export const todayIST = () => istNow().date
+
+const parse = (s) => new Date(`${s}T00:00:00Z`)
+const fmt = (d) => d.toISOString().slice(0, 10)
+const dowOf = (s) => parse(s).getUTCDay()
+
+export function isWorkingDay(s, holidays = []) {
+  const w = dowOf(s)
+  return w !== 0 && w !== 6 && !holidays.includes(s)
+}
+export function addDays(s, n) {
+  const d = parse(s)
+  d.setUTCDate(d.getUTCDate() + n)
+  return fmt(d)
+}
+// The next working day after s.
+export function nextWorkingDay(s, holidays = []) {
+  let d = addDays(s, 1)
+  while (!isWorkingDay(d, holidays)) d = addDays(d, 1)
+  return d
+}
+// Follow-up date: gap days after the send; a weekend or holiday moves to the next working day.
+export function followUpDate(sentOn, gap, holidays = []) {
+  let d = addDays(sentOn, gap)
+  while (!isWorkingDay(d, holidays)) d = addDays(d, 1)
+  return d
+}
+
+// "Enterprise Singapore (EnterpriseSG)" -> "Enterprise Singapore": the official name reads best in a mail.
+export const orgName = (s) => String(s || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim()
+export const firstName = (s) => String(s || '').trim().split(/\s+/)[0] || ''
+
+export function domainOf(u) {
+  const s = String(u || '').trim()
+  if (!s || /not confirmed/i.test(s)) return ''
+  try { return new URL(/^https?:/i.test(s) ? s : `https://${s}`).hostname.replace(/^www\./, '').toLowerCase() } catch { return '' }
+}
+export const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/
+export const PERSONAL = /@(gmail|googlemail|hotmail|yahoo|outlook|live|icloud|me|aol|proton|protonmail)\./i
+export const firstEmail = (s) => (String(s || '').match(EMAIL_RE) || [''])[0].toLowerCase()
+
+export const isTrue = (v) => v === true || String(v).toUpperCase() === 'TRUE'
+export const shortHash = (s) => {
+  let h = 2166136261
+  for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) }
+  return (h >>> 0).toString(36)
+}
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

@@ -1,3 +1,30 @@
 {
-  "appId": "cmxsmxen938dl13xp2hxh0ed8"
+  "$schema": "https://embarko.ai/schema/embarko.json",
+  "appId": "cmxsmxen938dl13xp2hxh0ed8",
+  "schedules": [
+    {
+      "cron": "*/15 6-10 * * 1-5",
+      "path": "/tasks/morning",
+      "timezone": "Asia/Kolkata",
+      "name": "Contacts and Mail 1 drafts"
+    },
+    {
+      "cron": "*/5 11-13 * * 1-5",
+      "path": "/tasks/send",
+      "timezone": "Asia/Kolkata",
+      "name": "Send approved mails"
+    },
+    {
+      "cron": "0 16 * * 1-5",
+      "path": "/tasks/afternoon",
+      "timezone": "Asia/Kolkata",
+      "name": "Follow-up drafts"
+    },
+    {
+      "cron": "*/15 * * * *",
+      "path": "/tasks/replies",
+      "timezone": "Asia/Kolkata",
+      "name": "Check replies"
+    }
+  ]
 }

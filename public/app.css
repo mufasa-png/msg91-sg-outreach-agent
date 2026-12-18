@@ -146,3 +146,13 @@ body.bare { background: linear-gradient(160deg, var(--tint) 0%, #fff 55%); min-h
   .g2, .g4 { grid-template-columns: 1fr; }
   .top, main { padding-left: 18px; padding-right: 18px; }
 }
+
+/* Approvals and alerts */
+textarea { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: 14px/1.5 inherit; font-family: inherit; color: var(--ink); background: #fff; resize: vertical; }
+textarea:focus, input:focus, select:focus { outline: 2px solid var(--sky); outline-offset: 0; border-color: var(--blue); }
+textarea[readonly] { background: var(--bg); }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 22px 0 10px; }
+.section-head h2 { margin: 0; }
+.mailcard { margin-bottom: 14px; }
+.mailcard details, .card details { margin: 8px 0; }
+.mailcard summary, .card summary { cursor: pointer; color: var(--blue); }

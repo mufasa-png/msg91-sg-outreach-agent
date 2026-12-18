@@ -6,7 +6,11 @@ import { getState, update, addAudit, OWNERS } from './store.js'
 import { checkPassword, setSession, clearSession, requireLogin } from './auth.js'
 import { layout, esc, icon, empty } from './views.js'
 import { requireResearchToken, knownOrgs, ingestBatch, logRun } from './research.js'
-import { readRows } from './sheet.js'
+import { rows, invalidate } from './sheet.js'
+import { mountTasks } from './jobs.js'
+import { mountPages, jobButtons, whoSelect } from './pages.js'
+import { creditsUsed } from './contacts.js'
+import { todayIST } from './util.js'
 
 const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'APP_PASSWORD_HASH', 'SESSION_SECRET']
 const missing = REQUIRED_ENV.filter((k) => !process.env[k])
@@ -98,7 +102,7 @@ app.get('/api/research/known', requireResearchToken, async (req, res) => {
 app.post('/api/research/batch', requireResearchToken, express.json({ limit: '1mb' }), async (req, res) => {
   try {
     const result = await ingestBatch(req.body || {})
-    cache.leads = null
+    invalidate()
     res.json(result)
   } catch (e) {
     console.error('batch failed:', e.message)
@@ -113,24 +117,32 @@ app.post('/api/research/failed', requireResearchToken, async (req, res) => {
   res.json({ ok: true })
 })
 
-// Sheet reads are cached for a minute so pages stay fast.
-const cache = { leads: null, at: 0 }
+// Leads joined with their Outreach row (sheet reads are cached for a minute).
 async function leadRows() {
-  if (cache.leads && Date.now() - cache.at < 60_000) return cache.leads
-  const [master, outreach] = await Promise.all([readRows('Partner Master'), readRows('Outreach')])
+  const [master, outreach] = await Promise.all([rows('Partner Master'), rows('Outreach')])
   const out = Object.fromEntries(outreach.map((r) => [r['Org ID'], r]))
-  cache.leads = master.map((m) => ({ ...m, outreach: out[m['Org ID']] || null }))
-  cache.at = Date.now()
-  return cache.leads
+  return master.map((m) => ({ ...m, outreach: out[m['Org ID']] || null }))
 }
 
+// Embarko's schedules (token auth, before the login check).
+mountTasks(app)
+
 app.use(requireLogin)
+mountPages(app)
 
 // ---------- pages ----------
 app.get('/', async (req, res) => {
   const s = getState()
   let leads = []
-  try { leads = await leadRows() } catch (e) { console.error('dashboard read failed:', e.message) }
+  let mails = []
+  let alerts = []
+  let credits = { day: 0, week: 0 }
+  try {
+    ;[leads, mails, alerts, credits] = await Promise.all([leadRows(), rows('Mails'), rows('Alerts'), creditsUsed()])
+  } catch (e) { console.error('dashboard read failed:', e.message) }
+  const today = todayIST()
+  const stages = {}
+  for (const l of leads) if (l.outreach) stages[l.outreach['Org Stage'] || 'New'] = (stages[l.outreach['Org Stage'] || 'New'] || 0) + 1
   const real = leads.filter((r) => r['Fit Tier'] !== 'Drop')
   const p = s.picks.msg91
   const stat = (ic, num, lbl) => `<div class="card stat"><div class="stat-ic">${icon(ic)}</div><div><div class="num">${num}</div><div class="lbl">${lbl}</div></div></div>`
@@ -153,9 +165,9 @@ app.get('/', async (req, res) => {
       ${s.settings.pauseAllSending ? `<div class="banner paused">${icon('pause')}<span><b>All sending is paused.</b></span><a href="/settings">Resume</a></div>` : ''}
       <div class="grid g4">
         ${stat('leads', real.length, 'Organisations found')}
-        ${stat('approvals', '0', 'Waiting for approval')}
-        ${stat('mail', '0', 'Mails sent')}
-        ${stat('reply', '0', 'Replies')}
+        ${stat('approvals', mails.filter((m) => m.Status === 'Draft').length, 'Waiting for approval')}
+        ${stat('mail', mails.filter((m) => m.Status === 'Sent').length, `Mails sent (${mails.filter((m) => m.Status === 'Sent' && String(m['Sent at']).startsWith(today)).length} today)`)}
+        ${stat('reply', alerts.filter((a) => ['Reply', 'Referral'].includes(a.Type)).length, 'Replies')}
       </div>
       <div class="grid g2" style="margin-top:18px">
         <div class="card">
@@ -166,13 +178,25 @@ app.get('/', async (req, res) => {
             ${check(!!s.connections.msg91, 'MSG91 Hello connected', s.connections.msg91 ? '' : 'Waiting for your manager', true)}
             ${check(!!p.inboxId && pickedAgents === OWNERS.length, 'Inbox and owners\' Hello agents picked', `${pickedAgents}/${OWNERS.length}`)}
             ${check(!!s.connections.apollo, 'Apollo connected', s.connections.apollo ? '' : 'Waiting for your manager', true)}
-            ${check(false, 'Daily research running', 'Next to build')}
+            ${check(s.settings.researchOn, 'Daily research', s.settings.researchOn ? 'On' : 'On hold', true)}
+            ${check(s.settings.autoRun, 'Automatic runs', s.settings.autoRun ? 'On' : 'Off: turn on in Settings', true)}
           </ul>
         </div>
         <div class="card">
           <div class="card-head"><h2>Daily schedule</h2><span class="muted small">India time</span></div>
           <ul class="timeline">${sched.map(([t, d]) => `<li><span class="t">${t}</span><span class="d">${d}</span></li>`).join('')}</ul>
         </div>
+      </div>
+      <div class="grid g2" style="margin-top:18px">
+        <div class="card"><div class="card-head"><h2>Pipeline</h2><span class="muted small">by stage</span></div>
+          <table class="kv">${['New', 'In outreach', 'In conversation', 'Won', 'Lost', 'Rejected'].map((k) => `<tr><td>${k}</td><td>${stages[k] || 0}</td></tr>`).join('')}</table></div>
+        <div class="card"><div class="card-head"><h2>Today</h2><span class="muted small">${today}</span></div>
+          <table class="kv">
+            <tr><td>Apollo credits</td><td>${credits.day} of ${s.settings.apolloCreditsPerDay} today · ${credits.week} of ${s.settings.apolloCreditsPerWeek} this week</td></tr>
+            <tr><td>Approved, not sent</td><td>${mails.filter((m) => m.Status === 'Approved').length}</td></tr>
+            <tr><td>Failed sends</td><td>${mails.filter((m) => m.Status === 'Failed').length}</td></tr>
+            <tr><td>Open alerts</td><td>${alerts.filter((a) => !String(a['Handled by'] || '').trim()).length}</td></tr>
+          </table></div>
       </div>
       <div class="card" style="margin-top:18px">
         <div class="card-head"><h2>Owners</h2><span class="muted small">Leads go round robin; one sender per organisation</span></div>
@@ -281,6 +305,23 @@ app.get('/settings', (req, res) => {
             ${st.pauseAllSending ? 'Resume sending' : 'Pause all sending'}</button></div>
         </form>
       </div></div>
+      <div class="grid g2" style="margin-top:18px"><div class="card">
+        <h2>Automatic runs</h2>
+        <p>Automatic runs are <b>${st.autoRun ? 'ON' : 'OFF'}</b>. ${st.autoRun ? 'The schedule below runs by itself.' : 'Nothing runs by itself; use the buttons on the Run log page.'}</p>
+        <p class="muted small">When on: contacts and Mail 1 drafts every 15 min 06:00 to 10:45, sending 11:30 to 13:30, follow-up drafts at 16:00 (Mon to Fri), replies every 15 min. Nothing is sent without approval.</p>
+        <form method="post" action="/settings/auto"><div class="form-row">${whoSelect()}
+          <button class="${st.autoRun ? 'danger' : ''}" name="to" value="${st.autoRun ? 'off' : 'on'}">${st.autoRun ? 'Turn automatic runs off' : 'Turn automatic runs on'}</button></div></form>
+        <p class="muted small">Research: <b>${st.researchOn ? 'on' : 'on hold'}</b> (GitHub schedule).</p>
+      </div>
+      <div class="card"><h2>Limits</h2>
+        <form method="post" action="/settings/limits">
+          <label>Follow-up gap (days) <input type="number" name="followUpGapDays" min="1" max="10" value="${st.followUpGapDays}"></label>
+          <label>Daily send cap <input type="number" name="dailySendCap" min="1" max="100" value="${st.dailySendCap}"></label>
+          <label>Apollo credits a day <input type="number" name="apolloCreditsPerDay" min="0" max="200" value="${st.apolloCreditsPerDay}"></label>
+          <label>Apollo credits a week <input type="number" name="apolloCreditsPerWeek" min="0" max="500" value="${st.apolloCreditsPerWeek}"></label>
+          <label>Mail format <select name="mailFormat"><option value="html" ${st.mailFormat === 'html' ? 'selected' : ''}>HTML (links clickable)</option><option value="text" ${st.mailFormat === 'text' ? 'selected' : ''}>Plain text</option></select></label>
+          <div class="form-row">${whoSelect()}<button>Save limits</button></div>
+        </form></div></div>
       <div class="card" style="margin-top:18px">
         <h2>Schedule and limits</h2>
         <table class="kv">
@@ -292,15 +333,32 @@ app.get('/settings', (req, res) => {
           <tr><td>Daily send cap</td><td>${st.dailySendCap}</td></tr>
           <tr><td>Apollo credits</td><td>${st.apolloCreditsPerDay} a day, ${st.apolloCreditsPerWeek} a week</td></tr>
         </table>
-        <p class="muted small">These become editable when scheduling is built.</p>
       </div>`, { subtitle: 'Test mode, sending and the daily schedule' })
   )
 })
 
-function whoSelect() {
-  return `<select name="who" required><option value="">Your name…</option>
-    ${['Shristi', 'Divyansh', 'Aditi', 'Manager'].map((n) => `<option>${n}</option>`).join('')}</select>`
-}
+app.post('/settings/auto', (req, res) => {
+  const { to, who } = req.body
+  if (!who) return res.status(400).send('Pick your name.')
+  update((s) => { s.settings.autoRun = to === 'on' })
+  addAudit(who, `Automatic runs ${to === 'on' ? 'ON' : 'OFF'}`)
+  res.redirect('/settings')
+})
+
+app.post('/settings/limits', (req, res) => {
+  const { who } = req.body
+  if (!who) return res.status(400).send('Pick your name.')
+  const num = (k, lo, hi) => { const n = Math.round(Number(req.body[k])); return Number.isFinite(n) && n >= lo && n <= hi ? n : null }
+  const next = {
+    followUpGapDays: num('followUpGapDays', 1, 10), dailySendCap: num('dailySendCap', 1, 100),
+    apolloCreditsPerDay: num('apolloCreditsPerDay', 0, 200), apolloCreditsPerWeek: num('apolloCreditsPerWeek', 0, 500),
+    mailFormat: ['html', 'text'].includes(req.body.mailFormat) ? req.body.mailFormat : null
+  }
+  if (Object.values(next).includes(null)) return res.status(400).send('A value is out of range.')
+  update((s) => Object.assign(s.settings, next))
+  addAudit(who, 'Limits: ' + Object.entries(next).map(([k, v]) => `${k}=${v}`).join(', '))
+  res.redirect('/settings')
+})
 
 app.post('/settings/test-mode', (req, res) => {
   const { to, confirm, who } = req.body
@@ -324,14 +382,6 @@ app.post('/settings/pause', (req, res) => {
   res.redirect('/settings')
 })
 
-for (const [path, title, ic, sub, head, text] of [
-  ['/approvals', 'Approvals', 'approvals', 'Approve, edit or reject each mail before it goes out',
-    'Nothing to approve', 'Mail 1 drafts arrive at 07:15 India time, follow-ups at 16:00 the day before. Approve by 11:15; approved mails go out from 11:30.'],
-  ['/alerts', 'Alerts', 'alerts', 'Replies, out-of-office notes, bounces and failures',
-    'No alerts', 'Replies are checked every 15 minutes. A reply stops the sequence and is assigned to the owner in Hello.']
-]) {
-  app.get(path, (req, res) => res.send(layout(title, empty(ic, head, text), { subtitle: sub })))
-}
 
 app.get('/leads', async (req, res) => {
   let rows = []
@@ -343,7 +393,7 @@ app.get('/leads', async (req, res) => {
     : !rows.length
       ? empty('leads', 'No organisations yet', 'Research runs at 06:00 India time, Monday to Wednesday, and adds 10 organisations a day. They appear here and in the Partner Master tab.')
       : `<div class="card"><table>
-          <tr><th>ID</th><th>Organisation</th><th>Type</th><th>Tier</th><th>Owner</th><th>Stage</th><th>Found</th></tr>
+          <tr><th>ID</th><th>Organisation</th><th>Type</th><th>Tier</th><th>Owner</th><th>Stage</th><th>Next mail</th><th>Found</th></tr>
           ${rows.slice().reverse().map((r) => `<tr>
             <td>${esc(r['Org ID'])}</td>
             <td><b>${esc(r.Organisation)}</b><div class="muted small">${esc(r['Programme / unit'] || '')}</div>
@@ -354,7 +404,8 @@ app.get('/leads', async (req, res) => {
                 <p>${String(r.Source || '').split(';').map((u) => u.trim()).filter((u) => /^https?:/.test(u)).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, '').slice(0, 60))}</a>`).join('<br>')}</p>
               </details></td>
             <td>${esc(r.Type)}</td><td>${tierPill(r['Fit Tier'])}</td><td>${esc(r.Owner || '–')}</td>
-            <td>${r.outreach ? esc(r.outreach['Org Stage']) : '<span class="muted">Dropped</span>'}</td>
+            <td>${r.outreach ? esc(r.outreach['Org Stage']) + (r.outreach['Stage Note'] ? `<div class="muted small">${esc(r.outreach['Stage Note'])}</div>` : '') : '<span class="muted">Dropped</span>'}</td>
+            <td class="small">${r.outreach && r.outreach['Next mail'] && r.outreach['Next mail'] !== 'None' ? esc(r.outreach['Next mail'] + ' · ' + (r.outreach['Next mail date'] || '')) : '–'}</td>
             <td class="muted small">${esc(r['Found on'])}</td></tr>`).join('')}
         </table></div>`
   res.send(layout('Leads', body, { subtitle: `${rows.filter((r) => r['Fit Tier'] !== 'Drop').length} organisations found by the daily research` }))
@@ -362,7 +413,7 @@ app.get('/leads', async (req, res) => {
 
 app.get('/runlog', (req, res) => {
   const a = getState().audit
-  res.send(layout('Run log', `<div class="card">
+  res.send(layout('Run log', `${req.query.m ? `<div class="banner test">${icon('check')}<span>${esc(req.query.m)}</span></div>` : ''}${jobButtons()}<div class="card" style="margin-top:18px">
     <table><tr><th>When (UTC)</th><th>Who</th><th>What</th></tr>
     ${a.map((x) => `<tr><td>${esc(x.at.replace('T', ' ').slice(0, 19))}</td><td>${esc(x.who)}</td><td>${esc(x.what)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing yet.</td></tr>'}
     </table></div>`, { subtitle: 'Every change and every agent run' }))
