@@ -5,7 +5,7 @@ import { unfilled, ownerByShort } from './drafts.js'
 import { JOBS, runJob } from './jobs.js'
 import { getState, OWNERS, addAudit } from './store.js'
 import { layout, esc, icon, empty } from './views.js'
-import { istStamp, orgName, firstName } from './util.js'
+import { istStamp, orgName, firstName, todayIST } from './util.js'
 
 export const WHO = ['Shristi', 'Divyansh', 'Aditi', 'Manager']
 export const whoSelect = () => `<select name="who" required><option value="">Your name…</option>${WHO.map((n) => `<option>${n}</option>`).join('')}</select>`
@@ -56,7 +56,7 @@ export function mountPages(app) {
         ${ready ? `<form method="post" action="/approvals/all" class="form-row"><input type="hidden" name="owner" value="${o.short}">${whoSelect()}
           <button class="ghost">Approve all ${ready} ready</button></form>` : ''}</div>${mine.map(card).join('')}`
     }).join('')
-    const body = (drafts.length ? groups : empty('approvals', 'Nothing to approve', 'Mail 1 drafts arrive at 07:15 India time, follow-ups at 16:00 the day before. Approve by 11:15; approved mails go out from 11:30.'))
+    const body = (drafts.length ? groups : empty('approvals', 'Nothing to approve', (st.mail1ApprovalUntil && todayIST() <= st.mail1ApprovalUntil ? `Mail 1 drafts arrive at 07:15 India time; approve them by ${st.approvalCutoffIST}. Approval is needed until ${st.mail1ApprovalUntil}. Follow-ups never need approval: they send automatically.` : 'All mails send automatically now. A draft only shows here when it has a gap to fill, such as a missing first name.')))
       + (approved.length ? `<div class="card" style="margin-top:18px"><h2>Approved, waiting to send</h2><table><tr><th>Mail</th><th>To</th><th>Due</th><th>Approved by</th></tr>
         ${approved.map((m) => `<tr><td>${esc(m['Mail ID'])}</td><td>${esc(m.To)}</td><td>${esc(m['Due date'])}</td><td>${esc(m['Approved by'])}</td></tr>`).join('')}</table></div>` : '')
     res.send(layout('Approvals', body, { subtitle: `${drafts.length} waiting · approve by ${st.approvalCutoffIST} IST` }))

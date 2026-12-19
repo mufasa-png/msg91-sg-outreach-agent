@@ -10,6 +10,7 @@ import { rows, invalidate } from './sheet.js'
 import { mountTasks } from './jobs.js'
 import { mountPages, jobButtons, whoSelect } from './pages.js'
 import { creditsUsed } from './contacts.js'
+import { approvalOn } from './drafts.js'
 import { todayIST } from './util.js'
 
 const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'APP_PASSWORD_HASH', 'SESSION_SECRET']
@@ -160,10 +161,10 @@ app.get('/', async (req, res) => {
   const sched = [
     ['06:00', 'Research finds today\'s Singapore organisations (Mon to Wed)' + (s.settings.researchOn ? '' : ' · on hold')],
     ['06:45', 'Contacts found in Apollo'],
-    ['07:15', 'Mail 1 drafts ready for approval'],
-    ['11:15', 'Approval cut-off'],
-    ['11:30', 'Approved mails go out (14:00 to 16:00 Singapore time)'],
-    ['16:00', 'Tomorrow\'s follow-up drafts made'],
+    ['07:15', approvalOn(s.settings) ? `Mail 1 drafts ready for approval (until ${s.settings.mail1ApprovalUntil})` : 'Mail 1 drafts made and approved automatically'],
+    ...(approvalOn(s.settings) ? [['11:15', 'Mail 1 approval cut-off (first live week only)']] : []),
+    ['11:30', 'Mails go out (14:00 to 16:00 Singapore time)'],
+    ['16:00', 'Tomorrow\'s follow-ups made; they send automatically'],
     ['18:30', 'Daily summary']
   ]
   const avatars = ['', 'a2', 'a3']
@@ -318,7 +319,7 @@ app.get('/settings', (req, res) => {
       <div class="grid g2" style="margin-top:18px"><div class="card">
         <h2>Automatic runs</h2>
         <p>Automatic runs are <b>${st.autoRun ? 'ON' : 'OFF'}</b>. ${st.autoRun ? 'The schedule below runs by itself.' : 'Nothing runs by itself; use the buttons on the Run log page.'}</p>
-        <p class="muted small">When on: contacts and Mail 1 drafts every 15 min 06:00 to 10:45, sending 11:30 to 13:30, follow-up drafts at 16:00 (Mon to Fri), replies every 15 min. Nothing is sent without approval.</p>
+        <p class="muted small">When on: contacts and Mail 1 drafts every 15 min 06:00 to 10:45, sending 11:30 to 13:30, follow-up drafts at 16:00 (Mon to Fri), replies and meetings every 15 min. Follow-ups send automatically; Mail 1 needs approval until ${esc(st.mail1ApprovalUntil || 'never')}, then sends automatically too.</p>
         <form method="post" action="/settings/auto"><div class="form-row">${whoSelect()}
           <button class="${st.autoRun ? 'danger' : ''}" name="to" value="${st.autoRun ? 'off' : 'on'}">${st.autoRun ? 'Turn automatic runs off' : 'Turn automatic runs on'}</button></div></form>
         <p class="muted small">Research: <b>${st.researchOn ? 'on' : 'on hold'}</b> (GitHub schedule).</p>
@@ -329,6 +330,7 @@ app.get('/settings', (req, res) => {
           <label>Daily send cap <input type="number" name="dailySendCap" min="1" max="100" value="${st.dailySendCap}"></label>
           <label>Apollo credits a day <input type="number" name="apolloCreditsPerDay" min="0" max="200" value="${st.apolloCreditsPerDay}"></label>
           <label>Apollo credits a week <input type="number" name="apolloCreditsPerWeek" min="0" max="500" value="${st.apolloCreditsPerWeek}"></label>
+          <label>Mail 1 needs approval until <input type="date" name="mail1ApprovalUntil" value="${esc(st.mail1ApprovalUntil || '')}"></label>
           <label>Mail format <select name="mailFormat"><option value="html" ${st.mailFormat === 'html' ? 'selected' : ''}>HTML (links clickable)</option><option value="text" ${st.mailFormat === 'text' ? 'selected' : ''}>Plain text</option></select></label>
           <div class="form-row">${whoSelect()}<button>Save limits</button></div>
         </form></div></div>
@@ -338,7 +340,7 @@ app.get('/settings', (req, res) => {
           <tr><td>Research</td><td>${st.researchPerDay} orgs a day, ${st.researchDays.join(', ')}</td></tr>
           <tr><td>First mails</td><td>Same day as research (${st.firstMailDays.join(', ')})</td></tr>
           <tr><td>Follow-ups</td><td>Every ${st.followUpGapDays}nd day; Sat/Sun move to Mon</td></tr>
-          <tr><td>Approval cut-off</td><td>${st.approvalCutoffIST} IST</td></tr>
+          <tr><td>Approval</td><td>${approvalOn(st) ? `Mail 1 only, until ${esc(st.mail1ApprovalUntil)} (cut-off ${st.approvalCutoffIST} IST)` : 'None: all mails send automatically'}. Follow-ups always send automatically.</td></tr>
           <tr><td>Send window</td><td>${st.sendWindowSGT} SGT</td></tr>
           <tr><td>Daily send cap</td><td>${st.dailySendCap}</td></tr>
           <tr><td>Apollo credits</td><td>${st.apolloCreditsPerDay} a day, ${st.apolloCreditsPerWeek} a week</td></tr>
@@ -362,7 +364,8 @@ app.post('/settings/limits', (req, res) => {
   const next = {
     followUpGapDays: num('followUpGapDays', 1, 10), dailySendCap: num('dailySendCap', 1, 100),
     apolloCreditsPerDay: num('apolloCreditsPerDay', 0, 200), apolloCreditsPerWeek: num('apolloCreditsPerWeek', 0, 500),
-    mailFormat: ['html', 'text'].includes(req.body.mailFormat) ? req.body.mailFormat : null
+    mailFormat: ['html', 'text'].includes(req.body.mailFormat) ? req.body.mailFormat : null,
+    mail1ApprovalUntil: /^\d{4}-\d{2}-\d{2}$/.test(req.body.mail1ApprovalUntil || '') ? req.body.mail1ApprovalUntil : (req.body.mail1ApprovalUntil === '' ? '' : null)
   }
   if (Object.values(next).includes(null)) return res.status(400).send('A value is out of range.')
   update((s) => Object.assign(s.settings, next))

@@ -27,6 +27,7 @@ const DEFAULTS = {
     followUpGapDays: 2, // every 2nd day; Sat/Sun move to Mon
     sendWindowSGT: '14:00-16:00',
     approvalCutoffIST: '11:15',
+    mail1ApprovalUntil: '2027-01-10', // Mail 1 needs a person's approval up to this date (first live week); follow-ups never do
     dailySendCap: 80, // 20 new leads a day plus follow-ups
     apolloCreditsPerDay: 70, // up to 3 reveals per org for 20 orgs, plus the senior loop-ins
     apolloCreditsPerWeek: 240,
@@ -46,6 +47,7 @@ function read() {
     // 2026-12-19: 20 leads a day. Saved old defaults (25/70, 35/100, send cap 50) move up to 70/240 and 80.
     if ([25, 35].includes(s.settings?.apolloCreditsPerDay) && [70, 100].includes(s.settings?.apolloCreditsPerWeek)) Object.assign(s.settings, { apolloCreditsPerDay: 70, apolloCreditsPerWeek: 240 })
     if (s.settings?.dailySendCap === 50) s.settings.dailySendCap = 80
+    if (s.settings && !s.settings.mail1ApprovalUntil) s.settings.mail1ApprovalUntil = '2027-01-10'
     return {
       ...DEFAULTS,
       ...s,

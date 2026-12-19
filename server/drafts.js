@@ -4,7 +4,12 @@ import { renderEmail, agentRules } from '../mail-templates/msg91_outreach_templa
 import { fresh, addRows } from './sheet.js'
 import { raiseAlert } from './alerts.js'
 import { getState, OWNERS } from './store.js'
-import { todayIST, nextWorkingDay, orgName, firstName, isTrue } from './util.js'
+import { todayIST, nextWorkingDay, orgName, firstName, isTrue, istStamp } from './util.js'
+
+// Only Mail 1 needs a person's approval, and only up to settings.mail1ApprovalUntil (the first live week).
+// Follow-ups, and Mail 1 after that date, are approved by the agent and go out in the next send window.
+export const approvalOn = (st = getState().settings, today = todayIST()) => !!st.mail1ApprovalUntil && today <= st.mail1ApprovalUntil
+export const needsApproval = (step, st, today) => step === 1 && approvalOn(st, today)
 
 export const STEP_TEMPLATE = Object.fromEntries(agentRules.sequence.map((k, i) => [i + 1, k])) // 1 initial ... 5 finalFollowUp4
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
@@ -61,15 +66,18 @@ export async function makeDrafts({ mode }) {
     const d = buildDraft({ step, outreach: o, master: master[o['Org ID']], contacts: contacts.filter((c) => c['Org ID'] === o['Org ID']), mail1Subject: o['Mail 1 subject'] || mail1?.Subject })
     if (d.error) { blocked.push(`${o['Org ID']} (${d.error})`); continue }
     if (d.gaps.length) blocked.push(`${id} needs ${d.gaps.join(', ')}`)
+    const auto = !d.gaps.length && !needsApproval(step, st, today)
     rows.push({
       'Mail ID': id, 'Org ID': o['Org ID'], Step: `Mail ${step}`, Sender: o.Owner, To: d.to, Cc: d.cc,
-      Subject: d.subject, Body: d.body, Status: 'Draft', 'Due date': due < today ? today : due,
+      Subject: d.subject, Body: d.body, Status: auto ? 'Approved' : 'Draft', 'Due date': due < today ? today : due,
+      ...(auto ? { 'Approved by': 'Agent (auto)', 'Approved at': istStamp() } : {}),
       'Test mode': st.testMode ? 'Yes' : 'No', Error: d.gaps.length ? `Fill before approving: ${d.gaps.join(', ')}` : ''
     })
   }
   if (rows.length) await addRows('Mails', rows)
   if (blocked.length) {
-    await raiseAlert({ id: `D-${mode}-${today}`, type: 'Failure', summary: `Drafts that need a person: ${blocked.join('; ')}` })
+    await raiseAlert({ id: `D-${mode}-${today}`, type: 'Failure', summary: `Drafts that need a person (fix them on the Approvals page): ${blocked.join('; ')}` })
   }
-  return { count: rows.length, summary: `${rows.length} ${mode === 'mail1' ? 'Mail 1' : 'follow-up'} drafts`, note: blocked.join('; ') }
+  const autoN = rows.filter((r) => r.Status === 'Approved').length
+  return { count: rows.length, summary: `${rows.length} ${mode === 'mail1' ? 'Mail 1' : 'follow-up'} drafts (${autoN} approved automatically)`, note: blocked.join('; ') }
 }

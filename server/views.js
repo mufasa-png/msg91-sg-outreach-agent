@@ -44,13 +44,15 @@ const NAV = [
 
 function sidebar(title) {
   const st = getState().settings
+  // Approvals is only in the menu during the first live week; after that the page is reached from alerts about blocked drafts.
+  const showApprovals = !st.mail1ApprovalUntil || new Date(Date.now() + 19800000).toISOString().slice(0, 10) <= st.mail1ApprovalUntil
   return `
   <aside class="side">
     <a class="logo" href="/"><img src="/static/msg91.svg" alt="MSG91"><span>Singapore Outreach</span></a>
     <nav>
       ${NAV.map(([group, items]) => `
         <div class="nav-group">${group}</div>
-        ${items.map(([href, label, ic]) => `<a href="${href}" class="${label === title ? 'active' : ''}">${icon(ic)}<span>${label}</span></a>`).join('')}
+        ${items.filter(([href]) => href !== '/approvals' || showApprovals || title === 'Approvals').map(([href, label, ic]) => `<a href="${href}" class="${label === title ? 'active' : ''}">${icon(ic)}<span>${label}</span></a>`).join('')}
       `).join('')}
     </nav>
     <div class="side-foot">

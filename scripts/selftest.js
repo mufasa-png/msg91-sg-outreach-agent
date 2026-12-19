@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { followUpDate, nextWorkingDay, orgName, istNow } from '../server/util.js'
 import { scoreTitle } from '../server/contacts.js'
-import { buildDraft, unfilled } from '../server/drafts.js'
+import { buildDraft, unfilled, needsApproval } from '../server/drafts.js'
 import { classify, returnDate } from '../server/replies.js'
 import { matchBooking, EVENT_NAME } from '../server/meetings.js'
 import { toHtml, outgoing } from '../server/send.js'
@@ -102,5 +102,13 @@ ok('Calendly bookings match Singapore leads', () => {
   assert.equal(matchBooking({ email: 'someone@gmail.com' }, data), null)
   assert.ok(EVENT_NAME.test('MSG91 For Startups | Discovery Call'))
   assert.ok(!EVENT_NAME.test('30 Minute Meeting'))
+})
+ok('Only Mail 1 needs approval, and only until the set date', () => {
+  const st = { mail1ApprovalUntil: '2027-01-10' }
+  assert.equal(needsApproval(1, st, '2027-01-08'), true)
+  assert.equal(needsApproval(1, st, '2027-01-10'), true)
+  assert.equal(needsApproval(1, st, '2027-01-11'), false)
+  for (const step of [2, 3, 4, 5]) assert.equal(needsApproval(step, st, '2027-01-05'), false)
+  assert.equal(needsApproval(1, { mail1ApprovalUntil: '' }, '2027-01-05'), false)
 })
 console.log(`\n${n} checks passed`)
