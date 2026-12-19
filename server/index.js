@@ -150,7 +150,7 @@ app.get('/', async (req, res) => {
     `<li><span class="tick ${done ? 'done' : wait ? 'wait' : ''}">${icon('check')}</span><span class="what">${what}</span><span class="muted small">${note}</span></li>`
   const pickedAgents = OWNERS.filter((o) => p.assignees[o.key]).length
   const sched = [
-    ['06:00', 'Research finds today\'s Singapore organisations (Mon to Wed)'],
+    ['06:00', 'Research finds today\'s Singapore organisations (Mon to Wed)' + (s.settings.researchOn ? '' : ' · on hold')],
     ['06:45', 'Contacts found in Apollo'],
     ['07:15', 'Mail 1 drafts ready for approval'],
     ['11:15', 'Approval cut-off'],

@@ -35,7 +35,8 @@ a { color: var(--blue); }
 .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 28px 36px 6px; }
 .top h1 { font-size: 24px; line-height: 1.2; margin: 0; letter-spacing: -.01em; }
 .top .sub { margin: 6px 0 0; color: var(--mute); }
-main { padding: 18px 36px 48px; max-width: 1180px; }
+main { padding: 18px 36px 48px; max-width: 1760px; }
+.top { max-width: 1760px; }
 
 /* Cards and grids */
 .card { background: #fff; border: 1px solid var(--line); border-radius: var(--r); padding: 20px 22px; margin-bottom: 18px; box-shadow: var(--shadow); }
