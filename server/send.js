@@ -33,7 +33,7 @@ export function outgoing(mail, st) {
 const idsOf = (r) => { const d = r?.data && typeof r.data === 'object' ? r.data : r; return { chatId: d?.chat_id, ticketId: d?.ticket_id, messageId: d?.message_id } }
 
 // Sends up to `max` due mails, `gapMs` apart. `force` skips the time-window check (the "Send now" button).
-export async function sendDue({ max = 2, gapMs = 150_000, force = false } = {}) {
+export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
   const s = getState()
   const st = s.settings
   const p = s.picks.msg91

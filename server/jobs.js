@@ -5,6 +5,7 @@ import { findContacts } from './contacts.js'
 import { makeDrafts } from './drafts.js'
 import { sendDue, rollUnapproved } from './send.js'
 import { checkReplies } from './replies.js'
+import { checkMeetings } from './meetings.js'
 import { logRun } from './research.js'
 import { raiseAlert } from './alerts.js'
 import { NotConnected, fresh } from './sheet.js'
@@ -15,9 +16,10 @@ export const JOBS = {
   contacts: { label: 'Find contacts (Apollo)', type: 'Contacts', fn: () => findContacts() },
   mail1: { label: 'Make Mail 1 drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'mail1' }) },
   followups: { label: 'Make follow-up drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'followups' }) },
-  send: { label: 'Send approved mails now', type: 'Send', fn: () => sendDue({ max: 2, force: true }) },
-  sendWindow: { label: 'Send approved mails', type: 'Send', hidden: true, fn: () => sendDue({ max: 2 }) },
+  send: { label: 'Send approved mails now', type: 'Send', fn: () => sendDue({ max: 3, force: true }) },
+  sendWindow: { label: 'Send approved mails', type: 'Send', hidden: true, fn: () => sendDue({ max: 3 }) },
   replies: { label: 'Check replies', type: 'Replies', fn: () => checkReplies() },
+  meetings: { label: 'Check meetings booked (Calendly)', type: 'Meetings', fn: () => checkMeetings() },
   roll: { label: 'Move unapproved drafts to the next working day', type: 'Drafts', fn: () => rollUnapproved() }
 }
 
@@ -82,7 +84,7 @@ const TASKS = {
   // 16:00 Mon-Fri: follow-up drafts for the next working day
   '/tasks/afternoon': async () => [await runJob('followups')],
   // every 15 min, always: replies
-  '/tasks/replies': async () => [await runJob('replies')]
+  '/tasks/replies': async () => [await runJob('replies'), await runJob('meetings')]
 }
 
 export function mountTasks(app) {

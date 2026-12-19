@@ -8,7 +8,7 @@ on:
     inputs:
       count:
         description: 'How many new organisations to find'
-        default: '10'
+        default: '20'
       dry_run:
         description: 'Dry run: research only, send nothing to the app'
         type: boolean
@@ -27,7 +27,7 @@ env:
 jobs:
   research:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 
@@ -44,7 +44,7 @@ jobs:
 
       - name: Write today's prompt
         env:
-          COUNT: ${{ inputs.count || '10' }}
+          COUNT: ${{ inputs.count || '20' }}
         run: |
           case "$COUNT" in ''|*[!0-9]*) echo "count must be a number"; exit 1;; esac
           [ "$COUNT" -ge 1 ] && [ "$COUNT" -le 20 ] || { echo "count must be 1 to 20"; exit 1; }
@@ -59,7 +59,7 @@ jobs:
             Read research/out/prompt.md and do exactly what it says.
           claude_args: >-
             --model claude-sonnet-5-5
-            --max-turns 120
+            --max-turns 220
             --allowedTools "WebSearch,WebFetch,Read,Write,Glob,Grep"
 
       - name: Check the batch and send it to the app

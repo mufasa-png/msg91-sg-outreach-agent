@@ -41,6 +41,13 @@ export const APPS = [
     purpose: 'Find the right people at each organisation and reveal their work email.',
     logo: 'https://stuff.thingsofbrand.com/apollo.io/images/imgd_Apollo_Symbol_BlackonYellow.png',
     actions: ['row0ld6v3rao', 'rowlblc0m4aj']
+  },
+  {
+    slug: 'calendly',
+    label: 'Calendly',
+    purpose: 'Read Discovery Call bookings (tiger@msg91.com) and match them to Singapore leads. Read only.',
+    logo: 'https://stuff.thingsofbrand.com/calendly.com/images/img666fed0cf4_calendly.jpg',
+    actions: ['row3kmyo0lk0', 'rowb9cqnl2a5']
   }
 ]
 const appBySlug = Object.fromEntries(APPS.map((a) => [a.slug, a]))
@@ -137,8 +144,9 @@ app.get('/', async (req, res) => {
   let mails = []
   let alerts = []
   let credits = { day: 0, week: 0 }
+  let meetings = []
   try {
-    ;[leads, mails, alerts, credits] = await Promise.all([leadRows(), rows('Mails'), rows('Alerts'), creditsUsed()])
+    ;[leads, mails, alerts, credits, meetings] = await Promise.all([leadRows(), rows('Mails'), rows('Alerts'), creditsUsed(), rows('Meetings')])
   } catch (e) { console.error('dashboard read failed:', e.message) }
   const today = todayIST()
   const stages = {}
@@ -163,11 +171,12 @@ app.get('/', async (req, res) => {
     layout('Dashboard', `
       ${s.settings.testMode ? `<div class="banner test">${icon('flask')}<span><b>Test mode is on.</b> Every mail goes to the owners' own test inboxes, never to real contacts.</span><a href="/settings">Settings</a></div>` : ''}
       ${s.settings.pauseAllSending ? `<div class="banner paused">${icon('pause')}<span><b>All sending is paused.</b></span><a href="/settings">Resume</a></div>` : ''}
-      <div class="grid g4">
+      <div class="grid g5">
         ${stat('leads', real.length, 'Organisations found')}
         ${stat('approvals', mails.filter((m) => m.Status === 'Draft').length, 'Waiting for approval')}
         ${stat('mail', mails.filter((m) => m.Status === 'Sent').length, `Mails sent (${mails.filter((m) => m.Status === 'Sent' && String(m['Sent at']).startsWith(today)).length} today)`)}
         ${stat('reply', alerts.filter((a) => ['Reply', 'Referral'].includes(a.Type)).length, 'Replies')}
+        ${stat('calendar', meetings.filter((m) => m.Status !== 'Cancelled').length, `Meetings booked (${meetings.filter((m) => m.Status === 'Upcoming').length} upcoming)`)}
       </div>
       <div class="grid g2" style="margin-top:18px">
         <div class="card">
@@ -178,6 +187,7 @@ app.get('/', async (req, res) => {
             ${check(!!s.connections.msg91, 'MSG91 Hello connected', s.connections.msg91 ? '' : 'Waiting for your manager', true)}
             ${check(!!p.inboxId && pickedAgents === OWNERS.length, 'Inbox and owners\' Hello agents picked', `${pickedAgents}/${OWNERS.length}`)}
             ${check(!!s.connections.apollo, 'Apollo connected', s.connections.apollo ? '' : 'Waiting for your manager', true)}
+            ${check(!!s.connections.calendly, 'Calendly connected (tiger@msg91.com)', s.connections.calendly ? '' : 'For meetings booked', true)}
             ${check(s.settings.researchOn, 'Daily research', s.settings.researchOn ? 'On' : 'On hold', true)}
             ${check(s.settings.autoRun, 'Automatic runs', s.settings.autoRun ? 'On' : 'Off: turn on in Settings', true)}
           </ul>
@@ -391,7 +401,7 @@ app.get('/leads', async (req, res) => {
   const body = err
     ? `<div class="banner paused">${icon('alerts')}<span>Could not read the sheet: ${esc(err)}</span></div>`
     : !rows.length
-      ? empty('leads', 'No organisations yet', 'Research runs at 06:00 India time, Monday to Wednesday, and adds 10 organisations a day. They appear here and in the Partner Master tab.')
+      ? empty('leads', 'No organisations yet', 'Research runs at 06:00 India time, Monday to Wednesday, and adds 20 organisations a day. They appear here and in the Partner Master tab.')
       : `<div class="card"><table>
           <tr><th>ID</th><th>Organisation</th><th>Type</th><th>Tier</th><th>Owner</th><th>Stage</th><th>Next mail</th><th>Found</th></tr>
           ${rows.slice().reverse().map((r) => `<tr>

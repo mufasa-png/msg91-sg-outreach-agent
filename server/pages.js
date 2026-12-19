@@ -97,6 +97,37 @@ export function mountPages(app) {
   })
 
   // ---------- Alerts ----------
+  // ---------- Meetings ----------
+  app.get('/meetings', async (req, res) => {
+    let meetings = []
+    try { meetings = await rows('Meetings', 30_000) } catch (e) {
+      return res.send(layout('Meetings', `<div class="banner paused">${icon('alerts')}<span>Could not read the sheet: ${esc(e.message)}</span></div>`))
+    }
+    const connected = !!getState().connections.calendly
+    const order = { Upcoming: 0, Done: 1, Cancelled: 2 }
+    const list = [...meetings].sort((a, b) => (order[a.Status] ?? 3) - (order[b.Status] ?? 3) ||
+      (a.Status === 'Upcoming' ? 1 : -1) * String(a['Meeting time (IST)']).localeCompare(String(b['Meeting time (IST)'])))
+    const pill = (s) => `<span class="pill ${s === 'Upcoming' ? 'blue' : s === 'Done' ? 'on' : 'off'}">${esc(s)}</span>`
+    const sgt = (ist) => { const t = Date.parse(String(ist).replace(' ', 'T') + ':00+05:30'); return isNaN(t) ? '' : new Date(t + 8 * 36e5).toISOString().slice(11, 16) }
+    const body = !list.length
+      ? empty('calendar', 'No meetings yet', connected
+        ? 'Discovery Call bookings on tiger@msg91.com are checked every 15 minutes. A booking shows here when the booker matches a Singapore lead by email, company domain, a Hello reply or the organisation name in the form.'
+        : 'Connect Calendly (tiger@msg91.com) on the Connections page. Then Discovery Call bookings that match a Singapore lead show here.')
+      : `<div class="card"><table>
+          <thead><tr><th>Meeting (IST)</th><th>SGT</th><th>Organisation</th><th>Booked by</th><th>Owner</th><th>Status</th><th>Matched by</th><th></th></tr></thead>
+          <tbody>${list.map((m) => `<tr>
+            <td>${esc(m['Meeting time (IST)'])}</td><td class="muted">${sgt(m['Meeting time (IST)'])}</td>
+            <td><b>${esc(m.Organisation)}</b> <span class="muted small">${esc(m['Org ID'])}</span></td>
+            <td>${esc(m['Booked by'])}<div class="muted small">${esc(m['Booked email'])}</div></td>
+            <td>${esc(m.Owner)}</td><td>${pill(m.Status)}</td><td class="muted small">${esc(m['Matched by'])}</td>
+            <td>${m['Join link'] && m.Status === 'Upcoming' ? `<a href="${esc(m['Join link'])}" target="_blank" rel="noopener">Join</a>` : ''}</td></tr>`).join('')}</tbody>
+        </table></div>`
+    res.send(layout('Meetings', body, {
+      subtitle: `${list.filter((m) => m.Status === 'Upcoming').length} upcoming · Discovery Calls booked by Singapore leads`,
+      actions: connected ? `<form method="post" action="/jobs/run" class="form-row"><input type="hidden" name="name" value="meetings">${whoSelect()}<button class="ghost">Check Calendly now</button></form>` : ''
+    }))
+  })
+
   app.get('/alerts', async (req, res) => {
     let alerts = []
     let contacts = []
@@ -153,8 +184,9 @@ export function jobButtons() {
     contacts: 'Spends Apollo credits (up to 3 per new lead, plus 1 for the Mail 4 loop-in), within the caps.',
     mail1: 'Drafts Mail 1 for leads that have contacts. Nothing is sent.',
     followups: 'Drafts follow-ups due by the next working day. Nothing is sent.',
-    send: st.testMode ? 'Sends up to 2 approved mails, to the test inboxes.' : 'Sends up to 2 approved mails to REAL contacts.',
+    send: st.testMode ? 'Sends up to 3 approved mails, to the test inboxes.' : 'Sends up to 3 approved mails to REAL contacts.',
     replies: 'Reads the Hello inbox. Sends nothing.',
+    meetings: 'Reads Discovery Call bookings in Calendly and matches them to leads. Sends nothing.',
     roll: 'Moves drafts that missed today to the next working day.'
   }
   return `<div class="card"><div class="card-head"><h2>Run a job now</h2><span class="muted small">Automatic runs are ${st.autoRun ? 'ON' : 'OFF'}</span></div>

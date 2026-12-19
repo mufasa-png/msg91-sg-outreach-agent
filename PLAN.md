@@ -49,7 +49,7 @@ How the parts talk to each other:
 - **When:** Mon, Tue and Wed at 06:00 IST (08:30 SGT). It finishes by about 06:45. There's also a "Run research now" button in the app.
 - **How:**
   1. The job asks the app for the list of known orgs (including dropped ones), so nothing is found twice.
-  2. Claude follows the playbook and finds **10 orgs**.
+  2. Claude follows the playbook and finds **20 orgs**.
   3. For each org it records the playbook columns, plus 3 fields the new Mail 1 needs:
      - **Target audience**, e.g. "early-stage deep-tech founders"
      - **Programme detail**, one specific true detail, e.g. "its 12-week Launchpad cohort"
@@ -159,7 +159,7 @@ Either one is a setting. My pick is **B**. It matches the weekly rhythm that got
 
 | Time (IST) | Mon / Tue / Wed | Thu / Fri |
 |---|---|---|
-| 06:00 | Research: 10 new orgs (GitHub) | – |
+| 06:00 | Research: 20 new orgs (GitHub) | – |
 | 06:45 | Contacts found in Apollo (viaSocket) | – |
 | 07:15 | Mail 1 drafts ready in the app | – |
 | 07:15-11:15 | **Owners approve** Mail 1 cards (the lead and the mail together) and follow-ups | Owners approve follow-ups |
@@ -187,7 +187,7 @@ Today is Thu 17 Dec 2026.
 | **Mon 28 - Wed 30 Dec** | **Test week:** 10 real leads a day, real contacts, real sends **to the test inboxes only**. Follow-up gap shortened to 1 day so all 5 mails get tested | Approve daily. Give feedback |
 | Thu 31 Dec | Fixes from feedback. Go / no-go | **Approve turning test mode OFF** |
 | Fri 1 Jan 2027 | Holiday, nothing sends | – |
-| **Mon 4 Jan** | **Live.** Research finds 10 new orgs in the morning, and they're mailed that afternoon to the **real** contacts. The 30 test-week leads restart with Mail 1 in a later week (default plan: they replace research on Mon 11 to Wed 13 Jan, which saves credits; you can change this) | Approve daily |
+| **Mon 4 Jan** | **Live.** Research finds 20 new orgs in the morning, and they're mailed that afternoon to the **real** contacts. The 30 test-week leads restart with Mail 1 in a later week (default plan: they replace research on Mon 11 to Wed 13 Jan, which saves credits; you can change this) | Approve daily |
 | Mon 18 Jan | After 2 live weeks: decide whether follow-ups still need approval and whether lead review stays on | Decide |
 
 **Test inboxes:** Divyansh → mufasa@viasocket.com, Shristi → shristi@viasocket.com, Aditi → aditisharma@viasocket.com [confirm].

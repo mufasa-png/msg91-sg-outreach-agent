@@ -16,6 +16,7 @@ const P = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   reply: '<path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   sheet: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
   users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8"/><path d="M22 21a7 7 0 0 0-4-6.3"/>',
@@ -31,6 +32,7 @@ const NAV = [
     ['/', 'Dashboard', 'dashboard'],
     ['/leads', 'Leads', 'leads'],
     ['/approvals', 'Approvals', 'approvals'],
+    ['/meetings', 'Meetings', 'calendar'],
     ['/alerts', 'Alerts', 'alerts']
   ]],
   ['Setup', [

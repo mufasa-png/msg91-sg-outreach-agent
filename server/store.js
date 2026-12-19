@@ -27,9 +27,9 @@ const DEFAULTS = {
     followUpGapDays: 2, // every 2nd day; Sat/Sun move to Mon
     sendWindowSGT: '14:00-16:00',
     approvalCutoffIST: '11:15',
-    dailySendCap: 50,
-    apolloCreditsPerDay: 35, // up to 3 reveals per org for 10 orgs, plus the senior loop-ins
-    apolloCreditsPerWeek: 100,
+    dailySendCap: 80, // 20 new leads a day plus follow-ups
+    apolloCreditsPerDay: 70, // up to 3 reveals per org for 20 orgs, plus the senior loop-ins
+    apolloCreditsPerWeek: 240,
     pauseAllSending: false,
     autoRun: false, // the Embarko schedules do nothing until this is turned on
     researchOn: false, // research is on hold; the 07:30 "no batch" alert only fires when this is on
@@ -43,7 +43,9 @@ function read() {
   try {
     const s = JSON.parse(fs.readFileSync(FILE, 'utf8'))
     // 2026-12-19: caps raised from 25/70 to 35/100 (Mail 1 now goes to up to 3 people). Saved old defaults move up.
-    if (s.settings?.apolloCreditsPerDay === 25 && s.settings?.apolloCreditsPerWeek === 70) Object.assign(s.settings, { apolloCreditsPerDay: 35, apolloCreditsPerWeek: 100 })
+    // 2026-12-19: 20 leads a day. Saved old defaults (25/70, 35/100, send cap 50) move up to 70/240 and 80.
+    if ([25, 35].includes(s.settings?.apolloCreditsPerDay) && [70, 100].includes(s.settings?.apolloCreditsPerWeek)) Object.assign(s.settings, { apolloCreditsPerDay: 70, apolloCreditsPerWeek: 240 })
+    if (s.settings?.dailySendCap === 50) s.settings.dailySendCap = 80
     return {
       ...DEFAULTS,
       ...s,

@@ -9,7 +9,8 @@ export const TAB_IDS = {
   Mails: '171022266',
   Contacts: '2063318801',
   Alerts: '932642030',
-  Runs: '457922973'
+  Runs: '457922973',
+  Meetings: '640338121'
 }
 
 const spreadsheetId = () => {
@@ -18,7 +19,7 @@ const spreadsheetId = () => {
   return id
 }
 
-const LABELS = { 'google-sheets': 'Google Sheets', msg91: 'MSG91 Hello', apollo: 'Apollo' }
+const LABELS = { 'google-sheets': 'Google Sheets', msg91: 'MSG91 Hello', apollo: 'Apollo', calendly: 'Calendly' }
 
 // The script id for an app. On a fresh server a connection made earlier for this app's viaSocket user is adopted.
 // Throws "<App> is not connected" when there is none, which jobs report as a skip.

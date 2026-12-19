@@ -54,8 +54,8 @@ Always stay in the same thread and keep the current To. Only add new people, in 
 
 | Phase | Cap |
 |---|---|
-| Per research day (10 orgs) | 35 |
-| Per week | 100 (including the Mail 4 loop-in reveals) |
+| Per research day (20 orgs) | 70 |
+| Per week | 240 (including the Mail 4 loop-in reveals) |
 | Dry or test week | 75 (30 orgs) |
 
 Expected use: up to 3 credits per org for Mail 1 plus about 1 for the Mail 4 loop-in. No alert is raised for the cap; reveals simply stop when it is reached.

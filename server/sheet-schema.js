@@ -27,6 +27,11 @@ export const TABS = [
   {
     name: 'Runs',
     columns: ['Run ID', 'Type', 'Started', 'Finished', 'Result', 'Count', 'Apollo credits', 'Error']
+  },
+  {
+    name: 'Meetings',
+    columns: ['Meeting ID', 'Org ID', 'Organisation', 'Owner', 'Booked by', 'Booked email', 'Meeting time (IST)', 'Status',
+      'Join link', 'Matched by', 'Booked at', 'Last update']
   }
 ]
 
@@ -42,8 +47,9 @@ export const LISTS = {
   'Mail status': ['Draft', 'Approved', 'Rejected', 'Sent', 'Failed', 'Skipped'],
   'Contact role': ['To', 'Cc', 'Senior Cc'],
   'Email status': ['verified', 'catch-all', 'bounced', 'left'],
-  'Alert type': ['Reply', 'Out of office', 'Bounce', 'Unsubscribe', 'Referral', 'Failure'],
-  'Run type': ['Research', 'Contacts', 'Drafts', 'Send', 'Replies']
+  'Alert type': ['Reply', 'Out of office', 'Bounce', 'Unsubscribe', 'Referral', 'Failure', 'Meeting'],
+  'Run type': ['Research', 'Contacts', 'Drafts', 'Send', 'Replies', 'Meetings'],
+  'Meeting status': ['Upcoming', 'Done', 'Cancelled']
 }
 
 export const LEGEND = [
@@ -53,6 +59,7 @@ export const LEGEND = [
   'Outreach: the pipeline, one row per organisation. Owners edit Org Stage, Stage Note, LinkedIn, Meeting booked, Meeting date and the links. Columns O to V are written by the agent: do not edit them.',
   'Mails: every mail with its draft, approval and send. Approve, edit or reject mails in the app, not here.',
   'Contacts: one row per person found. Alerts: replies and problems. Runs: the agent log.',
+  'Meetings: Discovery Call bookings from Calendly that match a Singapore lead, written by the agent.',
   'Shristi, Divyansh, Aditi: view-only copies of each owner\'s Outreach rows. Edit in Outreach or in the app.',
   'Lists: the dropdown values.',
   '',

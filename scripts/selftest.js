@@ -5,6 +5,7 @@ import { followUpDate, nextWorkingDay, orgName, istNow } from '../server/util.js
 import { scoreTitle } from '../server/contacts.js'
 import { buildDraft, unfilled } from '../server/drafts.js'
 import { classify, returnDate } from '../server/replies.js'
+import { matchBooking, EVENT_NAME } from '../server/meetings.js'
 import { toHtml, outgoing } from '../server/send.js'
 
 let n = 0
@@ -86,5 +87,20 @@ ok('CXOs fit Mail 1; 3 people means To + 2 Cc', () => {
   assert.equal(buildDraft({ step: 1, outreach: { Owner: 'Aditi' }, master, contacts: three }).cc, 'bea@example.sg, cara@example.sg')
   assert.equal(buildDraft({ step: 3, outreach: { Owner: 'Aditi' }, master, contacts: three, mail1Subject: 'S' }).cc, 'bea@example.sg, cara@example.sg')
   assert.equal(buildDraft({ step: 5, outreach: { Owner: 'Aditi' }, master, contacts: three, mail1Subject: 'S' }).cc, 'bea@example.sg, cara@example.sg, dan@example.sg')
+})
+ok('Calendly bookings match Singapore leads', () => {
+  const data = {
+    contacts: [{ 'Org ID': 'S001', Email: 'alex@acme.sg' }, { 'Org ID': 'S002', Email: 'info@beta.org.sg' }],
+    master: [{ 'Org ID': 'S003', Website: 'https://www.gamma.sg/startups', Organisation: 'Gamma Hub (Accelerator)' }],
+    alerts: [{ 'Org ID': 'S004', From: 'founder@gmail.com' }]
+  }
+  assert.deepEqual(matchBooking({ email: 'Alex@acme.sg' }, data), { orgId: 'S001', by: 'Contact email' })
+  assert.equal(matchBooking({ email: 'zoe@gamma.sg' }, data).orgId, 'S003')
+  assert.equal(matchBooking({ email: 'sam@beta.org.sg' }, data).by, 'Contact domain')
+  assert.equal(matchBooking({ email: 'founder@gmail.com' }, data).by, 'Hello ticket email')
+  assert.equal(matchBooking({ email: 'x@gmail.com', questions_and_answers: [{ answer: 'We are Gamma Hub' }] }, data).orgId, 'S003')
+  assert.equal(matchBooking({ email: 'someone@gmail.com' }, data), null)
+  assert.ok(EVENT_NAME.test('MSG91 For Startups | Discovery Call'))
+  assert.ok(!EVENT_NAME.test('30 Minute Meeting'))
 })
 console.log(`\n${n} checks passed`)
