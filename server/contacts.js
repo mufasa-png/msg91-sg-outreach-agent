@@ -9,15 +9,19 @@ import { todayIST, istNow, addDays, domainOf, firstEmail, PERSONAL, isTrue } fro
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
 
 // Title scoring: who would own or route a startup-programme partnership.
+// Mail 1 goes to 1 to 3 people: the best fit in To, up to 2 more in Cc.
+export const MAIL1_MAX = 3
+
 const GOOD = [
   [/partnership/i, 10], [/ecosystem/i, 9], [/(programme|program)\s*(manager|director|lead|head)/i, 9],
   [/incubat|accelerat/i, 8], [/startup|start-up/i, 7], [/portfolio/i, 7], [/platform/i, 6],
   [/community/i, 6], [/venture/i, 5], [/innovation|enterprise development/i, 5], [/(programme|program)/i, 4],
-  [/(managing|founding|general)\s+partner/i, 6], [/founder|co-founder/i, 3]
+  [/(managing|founding|general)\s+partner/i, 6], [/\b(ceo|coo|cso|cpo|chief\s+\w+\s+officer|managing director|executive director|general manager)\b/i, 6],
+  [/founder|co-founder/i, 5]
 ]
 const RANK = [[/\b(head|director|lead|vp|vice president|chief)\b/i, 3], [/\bmanager\b/i, 2], [/\b(associate|executive|officer|analyst)\b/i, 1]]
 const BAD = /\b(marketing|finance|financial|accountant|accounting|hr|human resources|talent|recruit|admin|legal|counsel|engineer|developer|designer|intern|assistant|procurement|it support)\b/i
-export const SENIOR = /\b(founder|co-founder|ceo|chief|managing director|executive director|managing partner|founding partner|general partner|director|head)\b/i
+export const SENIOR = /\b(founder|co-founder|ceo|coo|chief|chair|chairman|chairperson|board|president|managing director|executive director|managing partner|founding partner|general partner|director|head)\b/i
 
 export function scoreTitle(title, loc = '') {
   const t = String(title || '')
@@ -100,7 +104,7 @@ async function contactsForLead(master, budget) {
   } else notes.push('no website domain')
 
   for (const c of candidates) {
-    if (out.length >= 2) break
+    if (out.length >= MAIL1_MAX) break
     const got = await reveal(c, domain, budget)
     if (got.capped) { notes.push('credit cap reached'); break }
     if (got.none || !got.email) continue
@@ -134,7 +138,13 @@ async function seniorFor(master, have, budget) {
     pagination_settings: { page: 1, per_page: 50 }
   })
   const haveNames = new Set(have.map((c) => c.Name.toLowerCase().split(' ')[0]))
-  const pick = peopleOf(r).filter((p) => p.id && SENIOR.test(p.title || '') && !haveNames.has(String(p.first_name || '').toLowerCase()))
+  const notOnThread = (p) => p.id && !haveNames.has(String(p.first_name || '').toLowerCase())
+  let pick = peopleOf(r).filter((p) => notOnThread(p) && SENIOR.test(p.title || ''))
+  if (!pick.length) {
+    // No senior person left (for example the CXO is already on the thread): the most appropriate person not on it yet.
+    const all = await run('apollo', 'Search_People_by_Filters', 'v3', { employer_filters: { q_organization_domains_list: domain }, pagination_settings: { page: 1, per_page: 100 } })
+    pick = peopleOf(all).filter(notOnThread).map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p)) })).filter((p) => p.score > 0).sort((a, b) => b.score - a.score)
+  }
   for (const c of pick.slice(0, 2)) {
     const got = await reveal(c, domain, budget)
     if (got.capped) return { notes: ['credit cap reached'] }
@@ -144,7 +154,7 @@ async function seniorFor(master, have, budget) {
       notes: []
     }
   }
-  return { notes: ['no suitable senior person; thread kept as it is'] }
+  return { notes: ['no suitable senior or other person; thread kept as it is'] }
 }
 
 const emailCell = (cs) => cs.filter((c) => c.Email).map((c) => `${c.Email} (${[c.Name, c.Title].filter(Boolean).join(', ') || c.Role})`).join('\n')
@@ -190,9 +200,5 @@ export async function findContacts({ deadline = Date.now() + 4 * 60_000 } = {}) 
     leads++
   }
 
-  const capPct = Math.max(budget.day / st.apolloCreditsPerDay, budget.week / st.apolloCreditsPerWeek)
-  if (capPct >= 0.8) {
-    await raiseAlert({ id: `CAP-${todayIST()}`, type: 'Failure', summary: `Apollo credits at ${Math.round(capPct * 100)}% of the cap (today ${budget.day}/${st.apolloCreditsPerDay}, week ${budget.week}/${st.apolloCreditsPerWeek}).` })
-  }
   return { count: leads, credits: budget.spent, summary: `${leads} leads checked, ${budget.spent} Apollo credits`, note: notes.join('; ') }
 }

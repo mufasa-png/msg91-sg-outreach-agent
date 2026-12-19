@@ -150,7 +150,7 @@ export function mountPages(app) {
 export function jobButtons() {
   const st = getState().settings
   const hint = {
-    contacts: 'Spends Apollo credits (about 2 per new lead), within the caps.',
+    contacts: 'Spends Apollo credits (up to 3 per new lead, plus 1 for the Mail 4 loop-in), within the caps.',
     mail1: 'Drafts Mail 1 for leads that have contacts. Nothing is sent.',
     followups: 'Drafts follow-ups due by the next working day. Nothing is sent.',
     send: st.testMode ? 'Sends up to 2 approved mails, to the test inboxes.' : 'Sends up to 2 approved mails to REAL contacts.',

@@ -38,9 +38,9 @@ For each Singapore partner organisation, this step finds the right people at tha
 
 | Moment | What it does |
 |---|---|
-| **Before Mail 1** (the working day before it is due, just in time) | Choose the best To and the best Cc and reveal both. To = the person who owns the programme or partnerships. Cc = a second relevant person in the same team, or one level more senior. |
-| **Before Mails 2 to 4** | Keep the same To and Cc. Act only if a mail bounced or the To has left: then find a replacement (1 reveal). |
-| **Before Mail 5** (escalation) | Keep the To. Add one senior person in Cc who is not on the thread yet (founder, managing or founding partner, head of the unit, director, CEO). Reveal their email. If there is no one suitable, keep the thread as it is and record why. |
+| **Before Mail 1** | Choose 1 to 3 people and reveal them: the best fit in To, up to 2 more in Cc. Fits are the partnerships, ecosystem or programme team and the CXOs (CEO, COO, founder, managing partner and similar). |
+| **Before Mails 2 and 3** | Keep the same To and Cc. Act only if a mail bounced or the To has left: then find a replacement (1 reveal). |
+| **Before Mail 4** (loop-in) | Keep the To and Cc. Add one senior person in Cc who is not on the thread yet (founder, chair, board member, managing partner, director, head of unit). If the CXO is already on the thread, look for someone else senior. If no senior person is left, add the most appropriate person not on the thread. They stay in Cc on Mail 4 and Mail 5. If no one is suitable, keep the thread as it is and record why. |
 
 Always stay in the same thread and keep the current To. Only add new people, in Cc.
 
@@ -54,11 +54,11 @@ Always stay in the same thread and keep the current To. Only add new people, in 
 
 | Phase | Cap |
 |---|---|
-| Per research day (10 orgs) | 25 |
-| Per week | 70 (including the Mail 5 escalation reveals) |
+| Per research day (10 orgs) | 35 |
+| Per week | 100 (including the Mail 4 loop-in reveals) |
 | Dry or test week | 75 (30 orgs) |
 
-Expected use: about 2 credits per org for Mail 1 plus about 1 for the Mail 5 escalation, so about 3 per org.
+Expected use: up to 3 credits per org for Mail 1 plus about 1 for the Mail 4 loop-in. No alert is raised for the cap; reveals simply stop when it is reached.
 
 ## 8. What this step writes (for the sheet)
 

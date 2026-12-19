@@ -75,4 +75,16 @@ ok('HTML links and test-mode rewrite', () => {
   assert.equal(o.cc, '')
   assert.match(o.content, /TEST: would go to alex@example.sg, Cc: bea@example.sg/)
 })
+ok('CXOs fit Mail 1; 3 people means To + 2 Cc', () => {
+  for (const title of ['CEO', 'Chief Operating Officer', 'Co-Founder', 'Managing Partner', 'Executive Director']) assert.ok(scoreTitle(title) > 0, title)
+  const three = [
+    { Role: 'To', Name: 'Alex Tan', Email: 'alex@example.sg', 'Email status': 'verified' },
+    { Role: 'Cc', Name: 'Bea Lim', Email: 'bea@example.sg', 'Email status': 'verified' },
+    { Role: 'Cc', Name: 'Cara Ng', Email: 'cara@example.sg', 'Email status': 'verified' },
+    { Role: 'Senior Cc', Name: 'Dan Ho', Email: 'dan@example.sg', 'Email status': 'verified' }
+  ]
+  assert.equal(buildDraft({ step: 1, outreach: { Owner: 'Aditi' }, master, contacts: three }).cc, 'bea@example.sg, cara@example.sg')
+  assert.equal(buildDraft({ step: 3, outreach: { Owner: 'Aditi' }, master, contacts: three, mail1Subject: 'S' }).cc, 'bea@example.sg, cara@example.sg')
+  assert.equal(buildDraft({ step: 5, outreach: { Owner: 'Aditi' }, master, contacts: three, mail1Subject: 'S' }).cc, 'bea@example.sg, cara@example.sg, dan@example.sg')
+})
 console.log(`\n${n} checks passed`)
