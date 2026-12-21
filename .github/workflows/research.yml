@@ -1,9 +1,8 @@
 name: Daily lead research
 
 on:
-  # ON HOLD: the daily schedule is off until research resumes. To resume, put these lines back:
-  # schedule:
-  #   - cron: '30 0 * * 1-3'   # 06:00 IST, Monday to Wednesday
+  schedule:
+    - cron: '30 0 * * 1-3'   # 06:00 IST, Monday to Wednesday
   workflow_dispatch:
     inputs:
       count:
