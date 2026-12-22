@@ -322,7 +322,7 @@ app.get('/settings', (req, res) => {
         <p class="muted small">When on: contacts and Mail 1 drafts every 15 min 06:00 to 10:45, sending 11:30 to 13:30, follow-up drafts at 16:00 (Mon to Fri), replies and meetings every 15 min. Follow-ups send automatically; Mail 1 needs approval until ${esc(st.mail1ApprovalUntil || 'never')}, then sends automatically too.</p>
         <form method="post" action="/settings/auto"><div class="form-row">${whoSelect()}
           <button class="${st.autoRun ? 'danger' : ''}" name="to" value="${st.autoRun ? 'off' : 'on'}">${st.autoRun ? 'Turn automatic runs off' : 'Turn automatic runs on'}</button></div></form>
-        <form method="post" action="/settings/research"><p class="muted small">Daily research: <b>${st.researchOn ? 'on' : 'on hold'}</b>. It runs on GitHub at 06:00 IST, Monday to Wednesday. This switch only tells the app to expect it (and to raise an alert at 07:30 if no batch came); the GitHub schedule itself is changed in the repository.</p>
+        <form method="post" action="/settings/research"><p class="muted small">Daily research: <b>${st.researchOn ? 'on' : 'on hold'}</b>. It runs on GitHub at 06:00 IST, Monday to Wednesday, with a backup start at 07:00 if the 06:00 run was skipped. This switch only tells the app to expect it (and to raise an alert at 08:45 if no batch came); the GitHub schedule itself is changed in the repository.</p>
           <div class="form-row">${whoSelect()}<button class="ghost" name="to" value="${st.researchOn ? 'off' : 'on'}">${st.researchOn ? 'Mark research on hold' : 'Mark research on'}</button></div></form>
       </div>
       <div class="card"><h2>Limits</h2>

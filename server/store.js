@@ -33,7 +33,7 @@ const DEFAULTS = {
     apolloCreditsPerWeek: 240,
     pauseAllSending: false,
     autoRun: false, // the Embarko schedules do nothing until this is turned on
-    researchOn: false, // research is on hold; the 07:30 "no batch" alert only fires when this is on
+    researchOn: false, // research is on hold; the 08:45 "no batch" alert only fires when this is on
     mailFormat: 'html', // 'html' turns [text](url) into links; 'text' sends plain text [VERIFY on first test send]
     holidays: [] // YYYY-MM-DD dates with no sending
   },

@@ -3,6 +3,7 @@ name: Daily lead research
 on:
   schedule:
     - cron: '30 0 * * 1-3'   # 06:00 IST, Monday to Wednesday
+    - cron: '30 1 * * 1-3'   # 07:00 IST backup: GitHub sometimes skips a scheduled run; this one stops itself if today's batch already arrived
   workflow_dispatch:
     inputs:
       count:
@@ -41,7 +42,14 @@ jobs:
           curl -fsS --retry 3 --retry-delay 20 -H "Authorization: Bearer $RESEARCH_TOKEN" "$APP_URL/api/research/known" -o research/known.json
           echo "Known organisations: $(node -e "console.log(require('./research/known.json').count)")"
 
+      - name: Skip the backup start if today's batch already arrived
+        if: github.event_name == 'schedule' && github.event.schedule == '30 1 * * 1-3'
+        run: |
+          FOUND=$(node -e "console.log(require('./research/known.json').foundToday || 0)")
+          if [ "$FOUND" -gt 0 ]; then echo "Today's batch already arrived ($FOUND organisations). Nothing to do."; echo "SKIP=1" >> "$GITHUB_ENV"; else echo "No batch yet today: the backup run does the research."; fi
+
       - name: Write today's prompt
+        if: env.SKIP != '1'
         env:
           COUNT: ${{ inputs.count || '20' }}
         run: |
@@ -50,6 +58,7 @@ jobs:
           sed "s/{{COUNT}}/$COUNT/" research/PROMPT.md > research/out/prompt.md
 
       - name: Research with Claude
+        if: env.SKIP != '1'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -62,13 +71,14 @@ jobs:
             --allowedTools "WebSearch,WebFetch,Read,Write,Glob,Grep"
 
       - name: Check the batch and send it to the app
+        if: env.SKIP != '1'
         env:
           RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: node scripts/research-post.js
 
       - name: Keep the batch for 90 days
-        if: always()
+        if: always() && env.SKIP != '1'
         uses: actions/upload-artifact@v4
         with:
           name: research-${{ github.run_id }}

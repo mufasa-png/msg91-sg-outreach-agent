@@ -26,6 +26,8 @@ export async function knownOrgs() {
   const rows = await readRows('Partner Master')
   return {
     count: rows.length,
+    // How many organisations today's research already added: the 07:00 IST backup start skips itself when this is above 0.
+    foundToday: rows.filter((r) => String(r['Found on'] || '').slice(0, 10) === today()).length,
     orgs: rows.map((r) => ({ id: r['Org ID'], name: r.Organisation, website: r.Website, tier: r['Fit Tier'] }))
   }
 }

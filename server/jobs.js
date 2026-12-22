@@ -67,10 +67,10 @@ const TASKS = {
   '/tasks/morning': async () => {
     const { hm, dow } = istNow()
     const out = [await runJob('contacts'), await runJob('mail1')]
-    // 07:30 Mon-Wed: no research batch today means research did not arrive
-    if (getState().settings.researchOn && dow >= 1 && dow <= 3 && hm >= '07:30' && hm < '07:45') {
+    // 08:45 Mon-Wed (after the 07:00 backup start has had time): no research batch today means research did not arrive
+    if (getState().settings.researchOn && dow >= 1 && dow <= 3 && hm >= '08:45' && hm < '09:00') {
       const ran = (await fresh('Runs')).some((r) => r.Type === 'Research' && String(r.Started).startsWith(todayIST()))
-      if (!ran) await raiseAlert({ id: `RES-${todayIST()}`, type: 'Failure', summary: 'No research batch arrived by 07:30. Check GitHub Actions or run it by hand.' })
+      if (!ran) await raiseAlert({ id: `RES-${todayIST()}`, type: 'Failure', summary: 'No research batch arrived by 08:45 (neither the 06:00 run nor the 07:00 backup). Check GitHub Actions or run it by hand.' })
     }
     return out
   },
