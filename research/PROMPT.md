@@ -7,7 +7,14 @@ You are researching partner organisations for the MSG91 Startup Program in Singa
 2. `research/known.json`: every organisation already in the sheet (dropped ones too). Never return any of them, under any name or domain.
 
 ## Task
-Find **{{COUNT}} new organisations** in Singapore that qualify (Fit Tier High, Medium or Low). Aim for a mix of types in the batch, as the playbook says.
+Today is {{TODAY}}. Find **{{COUNT}} new organisations** in Singapore that qualify (Fit Tier High, Medium or Low). Aim for a mix of types in the batch, as the playbook says.
+
+Keep going until you have {{COUNT}}. You have plenty of time and turns, so do not stop early:
+- If a page fails to load, redirects or is thin, try another page of the same site (about, programmes, news, partners), a search result for it, or move to the next candidate. A failed fetch is not a reason to end the batch.
+- Work through every angle in the playbook before you settle for fewer: VCs and their perks pages, corporate accelerators and venture builders, co-working spaces with startup programmes, angel networks, foreign trade desks and India corridor programmes, as well as government, universities and chambers.
+- Return fewer than {{COUNT}} only after you have tried at least 3 times as many candidates as you return, and say in `notes` what you tried.
+
+Recency: `programmeDetail` is quoted in a first email, so it must be current: running now, upcoming, or ended within the last 6 months, and written in the right tense (an intake that already started is "started", not "starts"). Prefer the newest dated item you can source.
 If you check an organisation and it fails the playbook (Drop), you may also return it with Fit Tier "Drop" and the reason, so it is never checked again. Return at most 5 drops.
 
 Use web search and read the organisations' own pages. Every fact needs a source you actually opened. If you are not sure of a fact, write `[uncertain]` next to it. Never guess an email, a name or a number.

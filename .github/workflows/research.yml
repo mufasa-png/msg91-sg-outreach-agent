@@ -55,7 +55,8 @@ jobs:
         run: |
           case "$COUNT" in ''|*[!0-9]*) echo "count must be a number"; exit 1;; esac
           [ "$COUNT" -ge 1 ] && [ "$COUNT" -le 20 ] || { echo "count must be 1 to 20"; exit 1; }
-          sed "s/{{COUNT}}/$COUNT/" research/PROMPT.md > research/out/prompt.md
+          TODAY=$(TZ=Asia/Kolkata date +'%-d %B %Y')
+          sed -e "s/{{COUNT}}/$COUNT/g" -e "s/{{TODAY}}/$TODAY/g" research/PROMPT.md > research/out/prompt.md
 
       - name: Research with Claude
         if: env.SKIP != '1'
