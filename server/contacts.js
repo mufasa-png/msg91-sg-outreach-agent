@@ -21,14 +21,18 @@ const GOOD = [
 ]
 const RANK = [[/\b(head|director|lead|vp|vice president|chief)\b/i, 3], [/\bmanager\b/i, 2], [/\b(associate|executive|officer|analyst)\b/i, 1]]
 const BAD = /\b(marketing|finance|financial|accountant|accounting|hr|human resources|talent|recruit|admin|legal|counsel|engineer|developer|designer|intern|assistant|procurement|it support)\b/i
+const OTHER_MARKET = /\b(spain|portugal|vietnam|indonesia|thailand|malaysia|philippines|japan|korea|china|india|europe|emea|americas|usa|uk|germany|france|middle east|africa|australia|latam|dubai|uae)\b/i
 export const SENIOR = /\b(founder|co-founder|ceo|coo|chief|chair|chairman|chairperson|board|president|managing director|executive director|managing partner|founding partner|general partner|director|head)\b/i
 
 export function scoreTitle(title, loc = '') {
   const t = String(title || '')
   if (!t) return -1
   let s = Math.max(0, ...GOOD.map(([re, w]) => (re.test(t) ? w : 0))) // best match, so one word is not counted twice
-  if (s === 0 && BAD.test(t)) return -1
+  if (s === 0) return BAD.test(t) ? -1 : 0 // only partnerships, ecosystem, programme, startup and CXO titles fit; "Director" alone does not
   s += RANK.reduce((n, [re, w]) => n + (re.test(t) ? w : 0), 0)
+  // Lower: people who cover another country, and fundraising or alumni roles (not startup partnerships).
+  if (OTHER_MARKET.test(t)) s -= 8
+  if (/fundrais|philanthrop|advancement|alumni relations|donor|executive education|faculty|professor|lecturer/i.test(t)) s -= 6
   if (/singapore/i.test(loc)) s += 2
   return s
 }
@@ -37,7 +41,41 @@ const personLoc = (p) => [p.city, p.state, p.country, p.present_raw_address, p.l
 const personName = (p) => [p.first_name, p.last_name || p.last_name_obfuscated].filter(Boolean).join(' ').trim() || p.name || ''
 
 // Answers from Apollo through viaSocket are mapped loosely: the action has no sample result on record.
-const peopleOf = (r) => r?.people || r?.contacts || r?.data?.people || r?.data?.contacts || (Array.isArray(r) ? r : [])
+// viaSocket's Search_People_by_Filters answers { data: [people], total_entries, ... } (seen 22 Dec 2026).
+const peopleOf = (r) => (Array.isArray(r?.data) ? r.data : null) || r?.people || r?.contacts || r?.data?.people || r?.data?.contacts || (Array.isArray(r) ? r : [])
+
+// Apollo knows organisations by their main domain: iie.smu.edu.sg -> smu.edu.sg, asia.antler.co -> antler.co.
+const SUFFIX2 = /\.(com|edu|gov|org|net|co|ac)\.[a-z]{2}$/i
+export function domainsToTry(domain) {
+  const out = [domain]
+  let d = domain
+  while (d.split('.').length > (SUFFIX2.test(d) ? 3 : 2)) { d = d.split('.').slice(1).join('.'); out.push(d) }
+  return out.filter(Boolean)
+}
+// Singapore-based people first: global organisations (Antler, Plug and Play, Endeavor) otherwise return staff in other countries.
+// Only when nobody fits in Singapore are people elsewhere used.
+async function searchPeople(domain, extra = {}, perPage = 100, { fits = (p) => scoreTitle(p.title) > 0 } = {}) {
+  for (const d of domainsToTry(domain)) {
+    const ask = (loc) => run('apollo', 'Search_People_by_Filters', 'v3', {
+      ...extra, employer_filters: { q_organization_domains_list: d },
+      ...(loc ? { person_filters: { ...(extra.person_filters || {}), person_locations: loc } } : {}),
+      pagination_settings: { page: 1, per_page: perPage }
+    })
+    const sg = peopleOf(await ask('Singapore'))
+    if (sg.some(fits)) return sg.map((p) => ({ ...p, inSingapore: true }))
+    const all = peopleOf(await ask(''))
+    if (all.length) return all
+  }
+  return []
+}
+
+// An email at another company (a consultant's own firm, a past employer) is never used.
+const rootOf = (d) => { const parts = String(d || '').split('.'); return parts.slice(SUFFIX2.test(d) ? -3 : -2).join('.') }
+function sameCompany(email, orgDomain, p) {
+  const ed = rootOf(email.split('@')[1] || '')
+  const known = [orgDomain, domainOf(p.organization?.primary_domain || ''), domainOf(p.organization?.website_url || '')].filter(Boolean).map(rootOf)
+  return known.includes(ed)
+}
 const matchOf = (r) => r?.person || r?.matches?.[0] || r?.people?.[0] || r?.data?.person || r?.data?.matches?.[0] || (r?.email !== undefined ? r : null)
 
 // Credits used, from the Runs tab (Contacts runs record their credits).
@@ -80,6 +118,7 @@ async function reveal(candidate, orgDomain, budget) {
     title: p.title || candidate.title || '',
     linkedin: p.linkedin_url || '',
     email: !email || /not_unlocked|domain\.com$/.test(email) || PERSONAL.test(email) ? '' : email,
+    otherCompany: !!email && !sameCompany(email, orgDomain, p),
     status: left ? 'left' : status === 'verified' ? 'verified' : /accept|catch/.test(status) ? 'catch-all' : status ? 'unverified' : '',
     based: personLoc(p)
   }
@@ -93,30 +132,31 @@ async function contactsForLead(master, budget) {
   const notes = []
   let candidates = []
   if (domain) {
-    const r = await run('apollo', 'Search_People_by_Filters', 'v3', {
-      employer_filters: { q_organization_domains_list: domain },
-      pagination_settings: { page: 1, per_page: 100 }
-    })
-    candidates = peopleOf(r)
+    candidates = (await searchPeople(domain))
       .map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p)) }))
       .filter((p) => p.id && p.score > 0)
       .sort((a, b) => b.score - a.score)
   } else notes.push('no website domain')
 
+  const later = [] // emails at another domain: never the To, a Cc only when nobody else fits
   for (const c of candidates) {
-    if (out.length >= MAIL1_MAX) break
+    if (out.length >= MAIL1_MAX || out.length + later.length >= MAIL1_MAX + 2) break
     const got = await reveal(c, domain, budget)
     if (got.capped) { notes.push('credit cap reached'); break }
     if (got.none || !got.email) continue
     if (got.status === 'left') { notes.push(`${got.name} has left`); continue }
     if (got.status === 'unverified') { notes.push(`${got.name}: email not verified, not used`); continue }
-    if (out.some((o) => o.Email === got.email)) continue
-    out.push({
+    if (out.some((o) => o.Email === got.email) || later.some((o) => o.Email === got.email)) continue
+    ;(got.otherCompany ? later : out).push({
       'Org ID': orgId, Name: got.name, Title: got.title + (got.based && !/singapore/i.test(got.based) ? ` (based in ${got.based})` : ''),
-      Email: got.email, Role: out.length === 0 ? 'To' : 'Cc', LinkedIn: got.linkedin, Source: 'Apollo',
+      Email: got.email, Role: 'Cc', LinkedIn: got.linkedin, Source: 'Apollo',
       'Email status': got.status, 'Found on': todayIST(), 'Apollo credits used': 1
     })
+    if (got.otherCompany) notes.push(`${got.name}: email at another domain, kept as a last resort`)
   }
+  for (const l of later) if (out.length && out.length < MAIL1_MAX) out.push(l)
+  if (!out.length && later.length) out.push(...later.slice(0, MAIL1_MAX))
+  out.forEach((o, i) => { o.Role = i === 0 ? 'To' : 'Cc' })
 
   if (!out.length) {
     const pub = firstEmail(master['Public email / contact form'])
@@ -132,18 +172,13 @@ async function contactsForLead(master, budget) {
 async function seniorFor(master, have, budget) {
   const domain = domainOf(master.Website)
   if (!domain) return { notes: ['no domain for senior Cc'] }
-  const r = await run('apollo', 'Search_People_by_Filters', 'v3', {
-    employer_filters: { q_organization_domains_list: domain },
-    person_filters: { person_seniorities: ['owner', 'founder', 'c_suite', 'partner', 'vp', 'head', 'director'] },
-    pagination_settings: { page: 1, per_page: 50 }
-  })
+  const seniors = await searchPeople(domain, { person_filters: { person_seniorities: ['owner', 'founder', 'c_suite', 'partner', 'vp', 'head', 'director'] } }, 50)
   const haveNames = new Set(have.map((c) => c.Name.toLowerCase().split(' ')[0]))
   const notOnThread = (p) => p.id && !haveNames.has(String(p.first_name || '').toLowerCase())
-  let pick = peopleOf(r).filter((p) => notOnThread(p) && SENIOR.test(p.title || ''))
+  let pick = seniors.filter((p) => notOnThread(p) && SENIOR.test(p.title || ''))
   if (!pick.length) {
     // No senior person left (for example the CXO is already on the thread): the most appropriate person not on it yet.
-    const all = await run('apollo', 'Search_People_by_Filters', 'v3', { employer_filters: { q_organization_domains_list: domain }, pagination_settings: { page: 1, per_page: 100 } })
-    pick = peopleOf(all).filter(notOnThread).map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p)) })).filter((p) => p.score > 0).sort((a, b) => b.score - a.score)
+    pick = (await searchPeople(domain)).filter(notOnThread).map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p)) })).filter((p) => p.score > 0).sort((a, b) => b.score - a.score)
   }
   for (const c of pick.slice(0, 2)) {
     const got = await reveal(c, domain, budget)
@@ -171,7 +206,8 @@ export async function findContacts({ deadline = Date.now() + 4 * 60_000 } = {}) 
 
   const live = outreach.filter((o) => !isTrue(o['Do not contact']) && !STOPPED.includes(o['Org Stage']))
   // 1. New leads with no contacts yet.
-  for (const o of live.filter((x) => x['Org Stage'] === 'New' && !byOrg(x['Org ID']).length)) {
+  // A lead already searched with no result ("Hunter check" in its Stage Note) is not searched again: a person takes over.
+  for (const o of live.filter((x) => x['Org Stage'] === 'New' && !byOrg(x['Org ID']).length && !/Hunter check/i.test(x['Stage Note'] || ''))) {
     if (Date.now() > deadline) { notes.push('time limit: the rest next run'); break }
     const m = master[o['Org ID']]
     if (!m) continue

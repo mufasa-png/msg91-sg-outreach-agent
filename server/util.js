@@ -41,8 +41,16 @@ export function followUpDate(sentOn, gap, holidays = []) {
   return d
 }
 
-// "Enterprise Singapore (EnterpriseSG)" -> "Enterprise Singapore": the official name reads best in a mail.
-export const orgName = (s) => String(s || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim()
+// The name as it reads in a mail. Research writes "Official name (short name)".
+// "JTC Corporation (JTC)" -> "JTC Corporation"; a long official name uses its short form:
+// "Singapore Indian Chamber of Commerce and Industry (SICCI)" -> "SICCI".
+// Asides are dropped: "NUSX (formerly NUS Enterprise), including BLOCK71" -> "NUSX".
+export function orgName(s) {
+  const raw = String(s || '').replace(/\s+/g, ' ').trim()
+  const shorts = [...raw.matchAll(/\(([^)]*)\)/g)].map((m) => m[1].trim()).filter((x) => x && !/^(formerly|previously|now|part of|a |an |the )/i.test(x) && x.length <= 30)
+  const full = raw.replace(/\s*\([^)]*\)/g, '').split(/,\s*(?:including|incl\.?|part of|formerly|now)\b/i)[0].replace(/\s*,\s*$/, '').replace(/\s+/g, ' ').trim()
+  return full.length > 40 && shorts[0] ? shorts[0] : full
+}
 export const firstName = (s) => String(s || '').trim().split(/\s+/)[0] || ''
 
 export function domainOf(u) {
