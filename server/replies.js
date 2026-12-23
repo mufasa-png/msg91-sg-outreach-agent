@@ -121,7 +121,7 @@ export async function checkGmailReplies() {
   // Four threads at a time, so a long list still finishes within the 15 minutes.
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let o = queue.shift(); o; o = queue.shift()) {
-      try { handled += (await checkGmailThread(o, seen, ctx)).length } catch (e) {
+      try { const types = await checkGmailThread(o, seen, ctx); handled += types.length } catch (e) {
         console.error('Gmail thread of', o['Org ID'], e.message)
         failed.push(`${o['Org ID']}: ${e.message}`)
       }

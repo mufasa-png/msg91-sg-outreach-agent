@@ -206,6 +206,11 @@ await ok('separate mail: in another lead\'s thread it does not pause this one; s
   reset(live); second(); await go(); apart({ from: 'dan@acme.sg', threadId: db.Outreach[1]['Gmail thread ID'] }); await checkReplies(); assert.equal(db.Alerts.length, 0)
   for (let i = 0; i < 5; i++) apart({ from: 'cat@acme.sg' }); await checkReplies(); assert.equal(possible().length, 10)
 })
+await ok('replies in two threads at once are both counted', async () => {
+  reset(live); second(); await go()
+  for (const o of db.Outreach) threads[o['Gmail thread ID']].push({ messageId: 'r' + ++seq, from: 'dan@acme.sg', subject: 'Re: Hello', plainBody: 'Yes' })
+  assert.equal((await checkReplies()).count, 2)
+})
 await ok('separate mail: test leads match only the test inbox with our subject', async () => {
   await start({}); apart({}); apart({ from: 'aditisharma@viasocket.com', subject: 'Lunch?' }); assert.equal((await checkReplies()).count, 0)
   apart({ from: 'aditisharma@viasocket.com', subject: 'Hello' }); assert.equal((await checkReplies()).count, 1); assert.equal(lead()['Org Stage'], 'In conversation')
