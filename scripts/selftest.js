@@ -63,6 +63,17 @@ ok('mail links are written out in full and clickable', () => {
   for (const [k, m] of Object.entries(emails)) assert.doesNotMatch(m.body, /\]\(https?:/, k)
   assert.equal(toHtml('Pick here:\nhttps://c.com/x\n\nSee https://a.b/?q=1&r=2.'), '<p>Pick here:<br><a href="https://c.com/x">https://c.com/x</a></p><p>See <a href="https://a.b/?q=1&amp;r=2">https://a.b/?q=1&amp;r=2</a>.</p>')
 })
+ok('out-of-office notes are recognised, with the right return date', () => {
+  const t = (text) => classify({ from: 'a@x.sg', subject: 'Hello', text })
+  for (const x of ['I am ooo till 4th Jan. In case of urgent inquiries, please email\nbea@x.sg', 'I am on vacation.', 'Away until Monday', 'Auto-response: thanks']) assert.equal(t(x), 'Out of office', x)
+  for (const x of ['I am back on Monday, let us talk', 'Sooo keen, call me', 'Tuesday 5 Jan works']) assert.equal(t(x), 'Reply', x)
+  const d = (x) => returnDate(x, '2026-12-23')
+  assert.equal(d('I am ooo till 4th Jan.'), '2027-01-05')
+  assert.equal(d('out from Dec 23 to January 4, 2027'), '2027-01-05')
+  assert.equal(d('away 23 Dec to 4 Jan'), '2027-01-05')
+  assert.equal(d('on leave'), '2026-12-30')
+  assert.equal(d('since 31 Feb'), '2026-12-30')
+})
 ok('links are not placeholders', () => assert.deepEqual(unfilled('see [here](https://x.y) and [Name]'), ['[Name]']))
 ok('reply sorting', () => {
   assert.equal(classify({ from: 'mailer-daemon@googlemail.com', subject: 'Delivery Status Notification (Failure)', text: '' }), 'Bounce')

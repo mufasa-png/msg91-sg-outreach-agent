@@ -6,7 +6,7 @@ import { readThread, newText, gmailAddress, threadLink } from './gmail.js'
 import { searchLeads } from './inbox.js'
 import { raiseAlert } from './alerts.js'
 import { getState, update, addAudit } from './store.js'
-import { todayIST, addDays, domainOf, EMAIL_RE, shortHash } from './util.js'
+import { todayIST, istStamp, addDays, domainOf, EMAIL_RE, shortHash } from './util.js'
 
 const strip = (h) => String(h || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
 const textOf = (m) => strip(typeof m === 'string' ? m : m?.text || m?.content || m?.message || m?.body || (m ? JSON.stringify(m) : ''))
@@ -15,30 +15,35 @@ const ticketsOf = (r) => r?.tickets || r?.data?.tickets || (Array.isArray(r?.dat
 export function classify({ from, subject, text }) {
   const all = `${subject} ${text}`
   if (/mailer-daemon|postmaster|mail delivery (sub)?system/i.test(from) || /undeliver|delivery status notification|delivery has failed|address not found|could not be delivered|mailbox unavailable/i.test(all)) return 'Bounce'
-  if (/out of (the )?office|automatic reply|auto-?reply|autoreply|on (annual |parental |maternity )?leave|away from (the )?office|limited access to (my )?email/i.test(all)) return 'Out of office'
+  if (/out of (the )?office|\booo\b|automatic reply|auto-?(reply|response)|on (annual |parental |maternity |paternity |medical |sick )?leave\b|on (a )?(vacation|holiday)\b|\b(away|travell?ing|unavailable) (until|till)\b|away from (the )?office|limited access to (my )?email/i.test(all)) return 'Out of office'
   if (/unsubscribe|remove me|stop (emailing|contacting)|do not contact|don't contact|not interested|no longer interested|please don't email/i.test(all)) return 'Unsubscribe'
   if (/(reach out to|contact|speak (to|with)|cc'?d|copying|looping in|loop in|right person|better person|handles this)/i.test(all) && EMAIL_RE.test(text)) return 'Referral'
   return 'Reply'
 }
 
-// "back on 5 January" / "until 12/01/2027": a best guess at the return date; 7 days when none is found.
+// "back on 5 January", "ooo till 4th Jan", "from Dec 23 to Jan 4": the latest date named is taken as the last day away,
+// and mails continue the day after. 7 days when no date is found.
 export function returnDate(text, today = todayIST()) {
   const months = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')
-  const m = String(text).toLowerCase().match(/(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{4})?/)
-  if (m) {
-    const y = Number(m[3]) || Number(today.slice(0, 4))
-    let d = `${y}-${String(months.indexOf(m[2]) + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`
-    if (d < today) d = `${y + 1}${d.slice(4)}`
-    if (d <= addDays(today, 60)) return addDays(d, 1)
-  }
-  return addDays(today, 7)
+  const M = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?'
+  const D = '(\\d{1,2})(?:st|nd|rd|th)?\\b'
+  const t = String(text).toLowerCase()
+  const found = [
+    ...[...t.matchAll(new RegExp(D + '\\s+(?:of\\s+)?' + M + ',?\\s*(\\d{4})?', 'g'))].map((m) => [m[1], m[2], m[3]]),
+    ...[...t.matchAll(new RegExp('\\b' + M + '\\s+' + D + '(?:,?\\s*(\\d{4}))?', 'g'))].map((m) => [m[2], m[1], m[3]])
+  ].map(([day, mon, year]) => {
+    const tail = '-' + String(months.indexOf(mon) + 1).padStart(2, '0') + '-' + day.padStart(2, '0')
+    const d = (year || today.slice(0, 4)) + tail
+    return !year && d < today ? Number(today.slice(0, 4)) + 1 + tail : d
+  }).filter((d) => !Number.isNaN(Date.parse(d)) && d >= today && d <= addDays(today, 60)).sort()
+  return found.length ? addDays(found.pop(), 1) : addDays(today, 7)
 }
 
 // One message from a lead, from either channel: sort it, update the lead, raise the alert. Returns its type.
 export async function applyReply({ o, id, from, subject, text, link = '' }, { contacts, byEmail, today }) {
   const type = classify({ from, subject, text })
   const summary = `${subject ? subject + ': ' : ''}${text.slice(0, 600)}`
-  const now = new Date().toISOString().replace('T', ' ').slice(0, 16)
+  const now = istStamp()
 
   if (type === 'Out of office') {
     await updateRow('Outreach', o._rowNumber, { 'Hold until': returnDate(text, today), 'Stage Note': o['Org Stage'] === 'In conversation' ? undefined : `Out of office until about ${returnDate(text, today)}`, 'Last update': now })
