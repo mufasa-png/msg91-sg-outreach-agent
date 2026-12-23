@@ -27,7 +27,7 @@ export function matchBooking(b, { contacts, master, alerts }) {
     if (cd) return { orgId: cd['Org ID'], by: 'Contact domain' }
   }
 
-  const a = alerts.find((x) => x['Org ID'] && low(x.From) === email)
+  const a = alerts.find((x) => x['Org ID'] && x.Type !== 'Possible reply' && low(x.From) === email)
   if (a) return { orgId: a['Org ID'], by: 'Email of an earlier reply' }
 
   const answers = (b.questions_and_answers || []).map((q) => low(q.answer)).join(' | ')

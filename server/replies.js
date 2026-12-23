@@ -1,8 +1,9 @@
 // Slice 6b: replies, every 15 minutes, from both channels.
-// Gmail: open the threads this app started. Hello: read unreplied open tickets in the inbox and match them to Singapore leads (chat ID first, then sender email or domain), sort them by rules, and act.
+// Gmail: open the threads this app started, then search for replies sent as a separate new mail (inbox.js). Hello: read unreplied open tickets in the inbox and match them to Singapore leads (chat ID first, then sender email or domain), sort them by rules, and act.
 // No AI: anything the rules can't place is treated as a real reply, which stops the sequence and alerts the owner.
 import { fresh, updateRow, run, scriptFor, NotConnected } from './sheet.js'
 import { readThread, newText, gmailAddress, threadLink } from './gmail.js'
+import { searchLeads } from './inbox.js'
 import { raiseAlert } from './alerts.js'
 import { getState, update, addAudit } from './store.js'
 import { todayIST, addDays, domainOf, EMAIL_RE, shortHash } from './util.js'
@@ -34,7 +35,7 @@ export function returnDate(text, today = todayIST()) {
 }
 
 // One message from a lead, from either channel: sort it, update the lead, raise the alert. Returns its type.
-async function applyReply({ o, id, from, subject, text, link = '' }, { contacts, byEmail, today }) {
+export async function applyReply({ o, id, from, subject, text, link = '' }, { contacts, byEmail, today }) {
   const type = classify({ from, subject, text })
   const summary = `${subject ? subject + ': ' : ''}${text.slice(0, 600)}`
   const now = new Date().toISOString().replace('T', ' ').slice(0, 16)
@@ -85,8 +86,7 @@ export async function checkReplies() {
 }
 
 // ---------- Gmail ----------
-// Only threads this app started are opened. A reply sent as a separate new mail is not seen (left out for now).
-const context = async () => {
+export const context = async () => {
   const contacts = await fresh('Contacts')
   return { contacts, byEmail: new Map(contacts.filter((c) => c.Email).map((c) => [c.Email.toLowerCase(), c['Org ID']])), today: todayIST() }
 }
@@ -128,7 +128,11 @@ export async function checkGmailReplies() {
     }
   }))
   if (failed.length === watch.length) throw new Error(`No Gmail thread could be read (${failed[0]})`)
-  return { count: handled, summary: `${handled} Gmail replies handled${failed.length ? `, ${failed.length} threads could not be read` : ''}` }
+  // Then replies that came as a separate new mail, for the leads still waiting for one.
+  const apart = await searchLeads(watch.filter((o) => o['Org Stage'] === 'In outreach'), seen, ctx)
+  const real = apart.filter((x) => x.type !== 'Possible reply').length
+  const maybe = apart.length - real
+  return { count: handled + apart.length, summary: `${handled + real} Gmail replies handled${maybe ? `, ${maybe} possible replies to confirm in Alerts` : ''}${failed.length ? `, ${failed.length} threads could not be read` : ''}` }
 }
 
 // ---------- MSG91 Hello ----------

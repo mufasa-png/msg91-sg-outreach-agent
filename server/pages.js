@@ -5,6 +5,7 @@ import { unfilled, ownerByShort } from './drafts.js'
 import { JOBS, runJob } from './jobs.js'
 import { getState, OWNERS, addAudit } from './store.js'
 import { channelOf } from './gmail.js'
+import { POSSIBLE, markReplied } from './inbox.js'
 import { layout, esc, icon, empty } from './views.js'
 import { istStamp, orgName, firstName, todayIST } from './util.js'
 
@@ -154,8 +155,9 @@ export function mountPages(app) {
       <div class="card-head"><div>${pill(a.Type)} <b>${esc(a['Org ID'] || 'Agent')}</b>${(() => { const l = outreach.find((x) => x['Org ID'] === a['Org ID']); return l ? ` ${esc(orgName(l.Organisation))} · ${esc(l.Owner)}` : '' })()} <span class="muted small">${esc(a.From)} · ${esc(a['Received at'])}</span></div>
         ${handled ? `<span class="muted small">Handled by ${esc(a['Handled by'])} · ${esc(a['Handled at'])}</span>` : ''}</div>
       <p>${esc(a.Summary)}</p>${/^https:\/\/mail\.google\.com\//.test(a['Hello link'] || '') ? `<p class="small"><a href="${esc(a['Hello link'])}" target="_blank" rel="noopener">Open in Gmail</a> <span class="muted">(works for the connected account)</span></p>` : ''}${handled ? '' : templates(a)}
-      ${handled ? '' : `<form method="post" action="/alerts/handled" class="form-row"><input type="hidden" name="id" value="${esc(a['Alert ID'])}">${whoSelect()}<button class="ghost">Mark handled</button></form>`}</div>`
-    const body = (open.length ? open.map((a) => card(a, false)).join('') : empty('alerts', 'No open alerts', 'Replies are checked every 15 minutes. A reply stops the follow-ups and shows here with the lead it belongs to.'))
+      ${!handled && a.Type === POSSIBLE ? `<p class="small">Follow-ups to this lead are <b>paused</b> until you answer.</p><form method="post" action="/alerts/possible" class="form-row"><input type="hidden" name="id" value="${esc(a['Alert ID'])}">${whoSelect()}<button name="reply" value="yes">Yes, it's a reply</button><button class="ghost" name="reply" value="no">Not a reply</button></form>` : ''}
+      ${handled || a.Type === POSSIBLE ? '' : `<form method="post" action="/alerts/handled" class="form-row"><input type="hidden" name="id" value="${esc(a['Alert ID'])}">${whoSelect()}<button class="ghost">Mark handled</button></form>`}</div>`
+    const body = (open.length ? open.map((a) => card(a, false)).join('') : empty('alerts', 'No open alerts', 'Replies are checked every 15 minutes. A reply stops the follow-ups and shows here with the lead it belongs to. A mail that may be a reply pauses them until you confirm.'))
       + (done.length ? `<h2 style="margin-top:24px">Handled</h2>${done.map((a) => card(a, true)).join('')}` : '')
     res.send(layout('Alerts', body, { subtitle: `${open.length} open · replies, out-of-office notes, bounces and failures` }))
   })
@@ -164,8 +166,30 @@ export function mountPages(app) {
     const { id, who } = req.body
     if (!who) return fail(res, 'Pick your name.')
     const a = (await fresh('Alerts')).find((x) => x['Alert ID'] === id)
+    if (a?.Type === POSSIBLE && blank(a['Handled by'])) return fail(res, 'Say if this is a reply or not.')
     if (a) await updateRow('Alerts', a._rowNumber, { 'Handled by': who, 'Handled at': istStamp() })
     res.redirect('/alerts')
+  })
+
+  // A possible reply: "yes" stops the follow-ups and leaves it open as a normal reply; "no" lets them continue.
+  app.post('/alerts/possible', async (req, res) => {
+    const { id, who, reply } = req.body
+    if (!who) return fail(res, 'Pick your name.')
+    if (!['yes', 'no'].includes(reply)) return fail(res, 'Say if this is a reply or not.')
+    const a = (await fresh('Alerts')).find((x) => x['Alert ID'] === id)
+    if (!a || a.Type !== POSSIBLE || !blank(a['Handled by'])) return fail(res, 'This alert was already answered.')
+    if (reply === 'yes') await markReplied(a['Org ID'], who)
+    else await updateRow('Alerts', a._rowNumber, { 'Handled by': who, 'Handled at': istStamp() })
+    addAudit(who, a['Org ID'] + (reply === 'yes' ? ': confirmed a reply, follow-ups stopped' : ': not a reply, follow-ups continue'))
+    res.redirect('/alerts')
+  })
+
+  app.post('/leads/replied', async (req, res) => {
+    const { orgId, who } = req.body
+    if (!who) return fail(res, 'Pick your name.')
+    try { await markReplied(orgId, who) } catch (e) { return fail(res, e.message) }
+    addAudit(who, orgId + ': marked as replied, follow-ups stopped')
+    res.redirect('/leads')
   })
 
   // ---------- Run a job now ----------
@@ -186,7 +210,7 @@ export function jobButtons() {
     mail1: 'Drafts Mail 1 for leads that have contacts. Nothing is sent.',
     followups: 'Drafts follow-ups due by the next working day. Nothing is sent.',
     send: st.testMode ? 'Sends up to 3 approved mails, to the test inboxes.' : 'Sends up to 3 approved mails to REAL contacts.',
-    replies: 'Reads replies in the Gmail threads this app started, and in the Hello inbox if it is set up. Sends nothing.',
+    replies: 'Finds replies in Gmail (our threads, and separate mails from leads), and in the Hello inbox if it is set up. Sends nothing.',
     meetings: 'Reads Discovery Call bookings in Calendly and matches them to leads. Sends nothing.',
     roll: 'Moves drafts that missed today to the next working day.'
   }

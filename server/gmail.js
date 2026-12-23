@@ -1,5 +1,6 @@
-// Gmail as the mail channel, next to MSG91 Hello. Uses four viaSocket Gmail actions: send, reply in thread,
-// read one thread, and the account's own address. It only ever opens threads this app started.
+// Gmail as the mail channel, next to MSG91 Hello. Uses five viaSocket Gmail actions: send, reply in thread,
+// read one thread, search, and the account's own address. It opens threads this app started, and searches only for
+// mail from the people we wrote to, their company domains, or with our own subject line.
 import { run, scriptFor, NotConnected } from './sheet.js'
 import { getState, update } from './store.js'
 import { EMAIL_RE } from './util.js'
@@ -64,4 +65,31 @@ export async function readThread(threadId) {
   const t = Array.isArray(r?.replies) ? r : r?.data
   if (!Array.isArray(t?.replies)) throw new Error(r?.message || 'Gmail thread could not be read')
   return incoming(t, await gmailAddress())
+}
+
+// Runs one Gmail search (normal Gmail search words) and returns every matching message, oldest first.
+// "ai" is the mode that takes a finished Gmail query, so one search can cover several people and a start time.
+export async function searchMail(query) {
+  const found = []
+  let pageToken
+  for (let page = 0; page < 10; page++) {
+    const r = await run('gmail', 'Search_Email_Messages', 'v23', {
+      search_mode: 'ai', ai_query: query, includeReplies: true,
+      pagination: { maxResults: 50, ...(pageToken ? { pageToken } : {}) },
+      select_response_fields: ['id', 'threadId', 'from', 'subject', 'body']
+    })
+    const d = Array.isArray(r?.emails) ? r : r?.data
+    if (!Array.isArray(d?.emails)) {
+      // Nothing found comes back as a message instead of a list. Anything else counts as a failed search, so follow-ups wait.
+      const msg = String(r?.message || d?.message || '')
+      if (r?.success !== false && /\b(no|not|0)\b/i.test(msg) && !/filter|required|invalid|error|fail|permission|denied|expired|unauthor/i.test(msg)) return found.reverse()
+      throw new Error(`Gmail search failed${msg ? `: ${msg}` : ''}`)
+    }
+    for (const m of d.emails) {
+      found.push({ messageId: String(m.id || ''), threadId: String(m.threadId || ''), email: addressOf(m.from), subject: String(m.subject || ''), plainBody: m.body?.plain || '', htmlBody: m.body?.html || '' })
+    }
+    pageToken = d.nextPageToken
+    if (!pageToken) return found.reverse()
+  }
+  throw new Error('Gmail search found too many mails to check')
 }

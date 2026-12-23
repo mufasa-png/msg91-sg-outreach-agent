@@ -83,3 +83,10 @@ I'll also send viaSocket short notes as I go: what is being built in one line, t
 - Replies use `Search_Tickets` (unreplied open tickets) every 15 minutes, called by an Embarko schedule. The `New_Ticket_Arrives` trigger is not used, so no handler or token sits on viaSocket.
 - Clocks: Embarko schedules (embarko.json) call the app's /tasks routes. They do nothing until "Automatic runs" is turned on in Settings.
 - Not yet run on a real connection: every Apollo and MSG91 action (waiting for the connections). Result shapes for those are mapped loosely and must be checked on the first real run.
+
+## Replies sent as a separate new mail (2026-12-23)
+
+- `Search_Email_Messages` v23 (`rowr1h03w5cx`), only for channel Gmail: `search_mode: 'ai'` with `ai_query` holding a finished Gmail query written by code (no AI), `includeReplies: true`, 50 a page.
+- One search covers up to 10 leads: the people who really received our mails, their company domains, and the exact Mail 1 subject, since Mail 1. Every 15 minutes, and for one lead just before its follow-up.
+- Sender we mailed: handled like any reply. Same company, or our subject from an unknown sender: a "Possible reply" alert pauses the lead until a person answers it. Anything else: "Mark as replied" on the Leads page.
+- Not yet run on a real Gmail connection. Check the result shape and the "nothing found" message on the first real test; an unknown answer makes follow-ups wait.

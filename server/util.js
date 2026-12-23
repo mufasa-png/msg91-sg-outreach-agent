@@ -60,6 +60,9 @@ export function domainOf(u) {
 }
 export const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/
 export const PERSONAL = /@(gmail|googlemail|hotmail|yahoo|outlook|live|icloud|me|aol|proton|protonmail)\./i
+// Mail providers and our own companies: an address here never stands for a lead's company.
+const SHARED_DOMAINS = /^(?:(?:gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|rocketmail|icloud|me|mac|aol|proton|protonmail|pm|gmx|zoho|yandex|mail|qq|163|126|singnet|starhub|pacific)\.(?:com?|net|org|me|sg|de|ru)(?:\.\w{2})?|(?:.+\.)?(?:msg91|walkover|viasocket)\.\w+)$/i
+export const companyDomain = (email) => { const d = String(email || '').toLowerCase().split('@')[1] || ''; return d && !SHARED_DOMAINS.test(d) ? d : '' }
 export const firstEmail = (s) => (String(s || '').match(EMAIL_RE) || [''])[0].toLowerCase()
 
 export const isTrue = (v) => v === true || String(v).toUpperCase() === 'TRUE'

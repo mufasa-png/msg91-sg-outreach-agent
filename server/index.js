@@ -6,12 +6,13 @@ import { getState, update, addAudit, OWNERS } from './store.js'
 import { checkPassword, setSession, clearSession, requireLogin } from './auth.js'
 import { layout, esc, icon, empty } from './views.js'
 import { requireResearchToken, knownOrgs, ingestBatch, logRun } from './research.js'
-import { rows, invalidate } from './sheet.js'
+import { rows, rows as sheetRows, invalidate } from './sheet.js'
 import { mountTasks } from './jobs.js'
 import { mountPages, jobButtons, whoSelect } from './pages.js'
 import { creditsUsed } from './contacts.js'
 import { approvalOn } from './drafts.js'
 import { channelOf, gmailAddress } from './gmail.js'
+import { pausedLeads } from './inbox.js'
 import { todayIST } from './util.js'
 
 const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'APP_PASSWORD_HASH', 'SESSION_SECRET']
@@ -33,10 +34,10 @@ export const APPS = [
   {
     slug: 'gmail',
     label: 'Gmail',
-    purpose: 'Send mails and follow-ups, and read replies in the threads this app started. The connection is limited to these actions.',
+    purpose: 'Send mails and follow-ups, and find replies: in the threads this app started, and as separate mails from the people and companies we wrote to. The connection is limited to these actions.',
     logo: 'https://stuff.thingsofbrand.com/gmail.com/images/imge_idrA5FDGTH_1763454052978.svg',
     limited: true,
-    actions: ['rowogelpy0h6', 'rowpco656a3b', 'rowy64fw443v', 'rowuy36wurnn'] // send, reply to thread, thread replies, own address
+    actions: ['rowogelpy0h6', 'rowpco656a3b', 'rowy64fw443v', 'rowuy36wurnn', 'rowr1h03w5cx'] // send, reply to thread, thread replies, own address, search
   },
   {
     slug: 'msg91',
@@ -443,8 +444,9 @@ app.post('/settings/pause', (req, res) => {
 
 app.get('/leads', async (req, res) => {
   let rows = []
+  let paused = new Set()
   let err = ''
-  try { rows = await leadRows() } catch (e) { err = e.message }
+  try { rows = await leadRows(); paused = pausedLeads(await sheetRows('Alerts', 15_000)) } catch (e) { err = e.message }
   const tierPill = (t) => `<span class="pill ${t === 'High' ? 'on' : t === 'Medium' ? 'warn' : t === 'Drop' ? 'off' : 'blue'}">${esc(t)}</span>`
   const body = err
     ? `<div class="banner paused">${icon('alerts')}<span>Could not read the sheet: ${esc(err)}</span></div>`
@@ -462,7 +464,7 @@ app.get('/leads', async (req, res) => {
                 <p>${String(r.Source || '').split(';').map((u) => u.trim()).filter((u) => /^https?:/.test(u)).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, '').slice(0, 60))}</a>`).join('<br>')}</p>
               </details></td>
             <td>${esc(r.Type)}</td><td>${tierPill(r['Fit Tier'])}</td><td>${esc(r.Owner || '–')}</td>
-            <td>${r.outreach ? esc(r.outreach['Org Stage']) + (r.outreach['Stage Note'] ? `<div class="muted small">${esc(r.outreach['Stage Note'])}</div>` : '') : '<span class="muted">Dropped</span>'}</td>
+            <td>${r.outreach ? esc(r.outreach['Org Stage']) + (r.outreach['Stage Note'] ? `<div class="muted small">${esc(r.outreach['Stage Note'])}</div>` : '') + (paused.has(r['Org ID']) ? '<div class="small"><a href="/alerts">Paused: possible reply to confirm</a></div>' : '') + (r.outreach['Org Stage'] === 'In outreach' ? `<details class="small"><summary>Mark as replied</summary><form method="post" action="/leads/replied"><input type="hidden" name="orgId" value="${esc(r['Org ID'])}"><p class="muted small">Stops all follow-ups to this lead.</p><div class="form-row">${whoSelect()}<button class="ghost">Mark as replied</button></div></form></details>` : '') : '<span class="muted">Dropped</span>'}</td>
             <td class="small">${r.outreach && r.outreach['Next mail'] && r.outreach['Next mail'] !== 'None' ? esc(r.outreach['Next mail'] + ' · ' + (r.outreach['Next mail date'] || '')) : '–'}</td>
             <td class="muted small">${esc(r['Found on'])}</td></tr>`).join('')}
         </table></div>`

@@ -6,6 +6,7 @@ import { raiseAlert } from './alerts.js'
 import { getState, update } from './store.js'
 import { channelOf, gmailBlocked, gmailSend } from './gmail.js'
 import { checkGmailThread, seenAlerts } from './replies.js'
+import { searchLeads, pausedLeads } from './inbox.js'
 import { ownerByShort } from './drafts.js'
 import { todayIST, istStamp, nextWorkingDay, followUpDate, isWorkingDay, isTrue, sleep } from './util.js'
 
@@ -56,7 +57,8 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
   const blocked = async (via) => (blockedBy[via] ??= via === 'gmail' ? await gmailBlocked(st) : p.inboxId ? '' : 'Hello inbox not picked yet')
   const why = await blocked(main)
 
-  const [mails, outreach] = await Promise.all([fresh('Mails'), fresh('Outreach')])
+  const [mails, outreach, alerts] = await Promise.all([fresh('Mails'), fresh('Outreach'), fresh('Alerts')])
+  const paused = pausedLeads(alerts)
   const sentToday = mails.filter((m) => m.Status === 'Sent' && String(m['Sent at']).startsWith(today)).length
   const due = mails.filter((m) => m.Status === 'Approved' && m['Due date'] <= today)
     .sort((a, b) => a['Due date'].localeCompare(b['Due date']) || a.Step.localeCompare(b.Step))
@@ -81,6 +83,7 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
       continue
     }
     if (o['Hold until'] && o['Hold until'] > today) continue
+    if (step > 1 && paused.has(m['Org ID'])) continue // shown on Leads and in Alerts
     const via = step === 1 ? main : o['Gmail thread ID'] ? 'gmail' : 'hello'
     const wait = await blocked(via)
     if (wait) { waits.add(wait); continue }
@@ -92,12 +95,20 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
     if (step > 1 && !st.testMode && mails.some((x) => x['Mail ID'] === `${m['Org ID']}-M1` && x['Test mode'] === 'Yes')) { await fail(m, 'Mail 1 was only a test, so there is no real thread to reply in'); continue }
 
     if (sent > 0) await sleep(gapMs)
-    // Look for a reply once more just before a follow-up. If the thread cannot be read, the mail waits.
+    // Look for a reply once more just before a follow-up, in the thread and as a separate mail. If Gmail cannot be read, the mail waits.
     if (via === 'gmail' && step > 1) {
       let types
-      try { types = await checkGmailThread(o, await seenAlerts()) } catch (e) { notes.push(`${m['Mail ID']} waits: ${e.message}`); continue }
-      if (types.some((t) => t !== 'Out of office')) { await updateRow('Mails', m._rowNumber, { Status: 'Skipped', Error: 'The lead replied or the mail bounced' }); continue }
+      try {
+        const seen = await seenAlerts()
+        types = await checkGmailThread(o, seen)
+        if (!types.length) types = (await searchLeads([o], seen)).filter((x) => x.orgId === o['Org ID']).map((x) => x.type)
+      } catch (e) { notes.push(`${m['Mail ID']} waits: ${e.message}`); continue }
+      if (types.some((t) => !['Out of office', 'Possible reply'].includes(t))) { await updateRow('Mails', m._rowNumber, { Status: 'Skipped', Error: 'The lead replied or the mail bounced' }); continue }
       if (types.length) continue
+      // The reply check may have acted on this lead since this run began (or while handling another lead just now).
+      const [row, open] = [(await fresh('Outreach')).find((x) => x['Org ID'] === m['Org ID']), pausedLeads(await fresh('Alerts'))]
+      if (!row || STOPPED.includes(row['Org Stage']) || row['Next mail'] === 'None') { await updateRow('Mails', m._rowNumber, { Status: 'Skipped', Error: 'The lead replied or the mail bounced' }); continue }
+      if (open.has(m['Org ID']) || (row['Hold until'] && row['Hold until'] > today)) continue
     }
     const done = { via, to: out.to, cc: out.cc }
     try {

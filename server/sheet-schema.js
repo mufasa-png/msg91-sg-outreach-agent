@@ -47,7 +47,7 @@ export const LISTS = {
   'Mail status': ['Draft', 'Approved', 'Rejected', 'Sent', 'Failed', 'Skipped'],
   'Contact role': ['To', 'Cc', 'Senior Cc'],
   'Email status': ['verified', 'catch-all', 'bounced', 'left'],
-  'Alert type': ['Reply', 'Out of office', 'Bounce', 'Unsubscribe', 'Referral', 'Failure', 'Meeting'],
+  'Alert type': ['Reply', 'Possible reply', 'Out of office', 'Bounce', 'Unsubscribe', 'Referral', 'Failure', 'Meeting'],
   'Run type': ['Research', 'Contacts', 'Drafts', 'Send', 'Replies', 'Meetings'],
   'Meeting status': ['Upcoming', 'Done', 'Cancelled']
 }
