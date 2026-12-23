@@ -7,6 +7,7 @@ import { buildDraft, unfilled, needsApproval } from '../server/drafts.js'
 import { classify, returnDate } from '../server/replies.js'
 import { matchBooking, EVENT_NAME } from '../server/meetings.js'
 import { toHtml, outgoing } from '../server/send.js'
+import { emails } from '../mail-templates/msg91_outreach_templates.js'
 
 let n = 0
 const ok = (name, fn) => { fn(); n++; console.log('ok', name) }
@@ -57,6 +58,10 @@ ok('follow-ups reply in thread; senior Cc joins at Mail 4', () => {
 ok('a public inbox with no name leaves [First Name] for a person to fill', () => {
   const d = buildDraft({ step: 1, outreach: { Owner: 'Aditi' }, master, contacts: [{ Role: 'To', Name: '', Email: 'hello@example.sg' }] })
   assert.deepEqual(d.gaps, ['[First Name]'])
+})
+ok('mail links are written out in full and clickable', () => {
+  for (const [k, m] of Object.entries(emails)) assert.doesNotMatch(m.body, /\]\(https?:/, k)
+  assert.equal(toHtml('Pick here:\nhttps://c.com/x\n\nSee https://a.b/?q=1&r=2.'), '<p>Pick here:<br><a href="https://c.com/x">https://c.com/x</a></p><p>See <a href="https://a.b/?q=1&amp;r=2">https://a.b/?q=1&amp;r=2</a>.</p>')
 })
 ok('links are not placeholders', () => assert.deepEqual(unfilled('see [here](https://x.y) and [Name]'), ['[Name]']))
 ok('reply sorting', () => {

@@ -7,7 +7,8 @@
 const programUrl = 'https://msg91.com/startups';
 const calendarUrl = 'https://calendly.com/tigermsg91/msg91-for-startups-discovery-call';
 const signature = 'Best regards,\n[SENDER NAME]\nPartnerships, MSG91';
-const calendar = `You can [pick a time that works for you](${calendarUrl}).`;
+// Links are written out in full, never hidden behind text, and end their line.
+const calendar = `You can pick a time that works for you here:\n${calendarUrl}`;
 const body = (text) => `${text}\n\n${signature}`;
 const follow = (text) => ({ subject: 'Re: [Original subject]', body: body(text) });
 
@@ -28,9 +29,12 @@ What we’d offer [Organisation] founders
 - Free access to Hello Premium and onboarding support from our team
 - A founder session on user verification and customer messaging
 
-You can find the [MSG91 Startup Program details here](${programUrl}).
+You can find the MSG91 Startup Program details here:
+${programUrl}
 
-Would you be open to a short conversation about offering the program to eligible startups in [Organisation]'s network? ${calendar}
+Would you be open to a short conversation about offering the program to eligible startups in [Organisation]'s network?
+
+${calendar}
 
 If someone else handles startup partnerships or founder benefits, I’d appreciate being directed to them.`)
   },
@@ -40,31 +44,47 @@ I’m following up on my earlier email about partnering with [Organisation] to m
 
 The program includes six months of complimentary communication credits, access to MSG91 tools and onboarding support from our team.
 
-Would you be open to a short conversation about how this could support [Organisation]'s founders? ${calendar}`),
+Would you be open to a short conversation about how this could support [Organisation]'s founders?
+
+${calendar}`),
   followUp2: follow(`Hi [First Name],
 
-Just checking back on my earlier emails about partnering with [Organisation] to make [MSG91’s Startup Program](${programUrl}) available to eligible startups in your network.
+Just checking back on my earlier emails about partnering with [Organisation] to make MSG91’s Startup Program available to eligible startups in your network.
 
-Would this be worth exploring? I’d be glad to hear your thoughts and discuss next steps. ${calendar}
+Program details:
+${programUrl}
+
+Would this be worth exploring? I’d be glad to hear your thoughts and discuss next steps.
+
+${calendar}
 
 If someone else handles startup partnerships or founder benefits, I’d appreciate being directed to them.`),
   followUp3: follow(`Hi [First Name] and [Organisation] team,
 
-Just checking in once more on my earlier emails about partnering with [Organisation] to make [MSG91’s Startup Program](${programUrl}) available to eligible startups in your community.
+Just checking in once more on my earlier emails about partnering with [Organisation] to make MSG91’s Startup Program available to eligible startups in your community.
 
-Would you be open to a brief conversation to see whether this could be a fit? ${calendar}
+Program details:
+${programUrl}
+
+Would you be open to a brief conversation to see whether this could be a fit?
+
+${calendar}
 
 If someone else handles [relevant partnerships or founder benefits], I’d appreciate being pointed in their direction.`),
   finalFollowUp4: follow(`Hi [First Name] and [Organisation] team,
 
 I wanted to make one final check on my earlier emails about partnering with [Organisation] to make MSG91’s Startup Program available to eligible founders in your network.
 
-Would this be worth exploring? If so, you can [pick a time that works for you](${calendarUrl}). If the timing isn’t right, no problem. I’ll leave it here for now.`),
+Would this be worth exploring? If so, you can pick a time that works for you here:
+${calendarUrl}
+
+If the timing isn’t right, no problem. I’ll leave it here for now.`),
   interested: follow(`Hi [First Name],
 
 Thank you for getting back to us. It’s great to hear you’re interested in exploring the MSG91 Startup Program for [Organisation]'s founders.
 
-We’d be happy to discuss the benefits and next steps on a brief call. You can [pick a convenient time here](${calendarUrl}).
+We’d be happy to discuss the benefits and next steps on a brief call. You can pick a convenient time here:
+${calendarUrl}
 
 Looking forward to speaking with you.`),
   meetingBooked: follow(`Hi [First Name],
@@ -136,7 +156,9 @@ Hi [New Contact], lovely to connect. As shared below, we’d like to explore mak
 
 I’ve attached the program overview, which covers the benefits, eligibility and onboarding process.
 
-We’d appreciate your thoughts on whether this could be a useful benefit for your founders. Would you be open to a brief conversation? ${calendar}`),
+We’d appreciate your thoughts on whether this could be a useful benefit for your founders. Would you be open to a brief conversation?
+
+${calendar}`),
   declined: follow(`Hi [First Name],
 
 Thank you for letting us know. We appreciate you taking the time to consider the opportunity.
@@ -185,7 +207,7 @@ export const agentRules = {
     'Use the applicable reply template once a partner responds. Respect agreed dates.',
     'Mention attachments only when actually attached. Supply only confirmed signup links.',
     'Describe $100 monthly credits for six months when useful, subject to eligibility and terms. Confirm product plans and session availability before promising them.',
-    'Use hyperlinked URLs in emails and plain URLs in LinkedIn messages.',
+    'Write URLs out in full in emails and LinkedIn messages; never hide them behind text.',
     'Use a short signature and one primary call to action.',
     'Check the current LinkedIn character limit for connection requests.',
     'Drafts require review before sending. Never claim a message was sent or a meeting booked without confirmation.'

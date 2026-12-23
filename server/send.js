@@ -13,10 +13,10 @@ import { todayIST, istStamp, nextWorkingDay, followUpDate, isWorkingDay, isTrue,
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-// Plain text with [text](url) links -> simple HTML. Paragraphs on blank lines, <br> on single ones.
+// Plain text -> simple HTML. A written-out address stays visible and is clickable; [text](url) still works if someone types it. Paragraphs on blank lines, <br> on single ones.
 export function toHtml(text) {
   return String(text).split(/\n{2,}/).map((p) =>
-    '<p>' + esc(p).replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>').replace(/\n/g, '<br>') + '</p>'
+    '<p>' + esc(p).replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>"]*[^\s<>".,;:!?)]/g, (all, label, url) => '<a href="' + (url || all) + '">' + (label || all) + '</a>').replace(/\n/g, '<br>') + '</p>'
   ).join('')
 }
 export const toText = (text) => String(text).replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)')
