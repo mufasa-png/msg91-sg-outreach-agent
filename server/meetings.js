@@ -12,7 +12,7 @@ const at = (iso) => (iso ? istStamp(Date.parse(iso)) : '')
 const low = (s) => String(s || '').trim().toLowerCase()
 
 // Which Singapore lead a booking belongs to, or null. Order: contact email, company domain,
-// a Hello reply from that address (Alerts), then the organisation name typed in the booking form.
+// a reply from that address (Alerts), then the organisation name typed in the booking form.
 export function matchBooking(b, { contacts, master, alerts }) {
   const email = low(b.email)
   if (!email) return null
@@ -28,7 +28,7 @@ export function matchBooking(b, { contacts, master, alerts }) {
   }
 
   const a = alerts.find((x) => x['Org ID'] && low(x.From) === email)
-  if (a) return { orgId: a['Org ID'], by: 'Hello ticket email' }
+  if (a) return { orgId: a['Org ID'], by: 'Email of an earlier reply' }
 
   const answers = (b.questions_and_answers || []).map((q) => low(q.answer)).join(' | ')
   if (answers) {

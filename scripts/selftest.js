@@ -97,7 +97,7 @@ ok('Calendly bookings match Singapore leads', () => {
   assert.deepEqual(matchBooking({ email: 'Alex@acme.sg' }, data), { orgId: 'S001', by: 'Contact email' })
   assert.equal(matchBooking({ email: 'zoe@gamma.sg' }, data).orgId, 'S003')
   assert.equal(matchBooking({ email: 'sam@beta.org.sg' }, data).by, 'Contact domain')
-  assert.equal(matchBooking({ email: 'founder@gmail.com' }, data).by, 'Hello ticket email')
+  assert.equal(matchBooking({ email: 'founder@gmail.com' }, data).by, 'Email of an earlier reply')
   assert.equal(matchBooking({ email: 'x@gmail.com', questions_and_answers: [{ answer: 'We are Gamma Hub' }] }, data).orgId, 'S003')
   assert.equal(matchBooking({ email: 'someone@gmail.com' }, data), null)
   assert.ok(EVENT_NAME.test('MSG91 For Startups | Discovery Call'))

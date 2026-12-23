@@ -11,6 +11,7 @@ import { mountTasks } from './jobs.js'
 import { mountPages, jobButtons, whoSelect } from './pages.js'
 import { creditsUsed } from './contacts.js'
 import { approvalOn } from './drafts.js'
+import { channelOf, gmailAddress } from './gmail.js'
 import { todayIST } from './util.js'
 
 const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'APP_PASSWORD_HASH', 'SESSION_SECRET']
@@ -28,6 +29,14 @@ export const APPS = [
     purpose: 'The database: the Singapore partner pipeline sheet.',
     logo: 'https://stuff.thingsofbrand.com/google.com/images/img4_googlesheet.png',
     actions: ['rowlpijbo5k1', 'rowfudy5tu2q', 'row1qvdf0nuc', 'rowpt94c8qh3', 'rowpqyy2f4mq']
+  },
+  {
+    slug: 'gmail',
+    label: 'Gmail',
+    purpose: 'Send mails and follow-ups, and read replies in the threads this app started. The connection is limited to these actions.',
+    logo: 'https://stuff.thingsofbrand.com/gmail.com/images/imge_idrA5FDGTH_1763454052978.svg',
+    limited: true,
+    actions: ['rowogelpy0h6', 'rowpco656a3b', 'rowy64fw443v', 'rowuy36wurnn'] // send, reply to thread, thread replies, own address
   },
   {
     slug: 'msg91',
@@ -157,6 +166,7 @@ app.get('/', async (req, res) => {
   const stat = (ic, num, lbl) => `<div class="card stat"><div class="stat-ic">${icon(ic)}</div><div><div class="num">${num}</div><div class="lbl">${lbl}</div></div></div>`
   const check = (done, what, note, wait = false) =>
     `<li><span class="tick ${done ? 'done' : wait ? 'wait' : ''}">${icon('check')}</span><span class="what">${what}</span><span class="muted small">${note}</span></li>`
+  const viaGmail = channelOf(s.settings) === 'gmail'
   const pickedAgents = OWNERS.filter((o) => p.assignees[o.key]).length
   const sched = [
     ['06:00', 'Research finds today\'s Singapore organisations (Mon to Wed)' + (s.settings.researchOn ? '' : ' · on hold')],
@@ -185,8 +195,10 @@ app.get('/', async (req, res) => {
           <ul class="checks">
             ${check(!!s.connections['google-sheets'], 'Google Sheets connected', '')}
             ${check(!!process.env.SPREADSHEET_ID, 'Pipeline sheet created', process.env.SPREADSHEET_ID ? `<a href="https://docs.google.com/spreadsheets/d/${esc(process.env.SPREADSHEET_ID)}" target="_blank" rel="noopener">Open</a>` : '')}
-            ${check(!!s.connections.msg91, 'MSG91 Hello connected', s.connections.msg91 ? '' : 'Waiting for your manager', true)}
-            ${check(!!p.inboxId && pickedAgents === OWNERS.length, 'Inbox and owners\' Hello agents picked', `${pickedAgents}/${OWNERS.length}`)}
+            ${viaGmail ? `${check(!!s.connections.gmail, 'Gmail connected', s.connections.gmail ? esc(s.picks.gmail.email || '') : 'Waiting for your manager', true)}
+            ${check(!!s.settings.gmailSignName, 'Gmail signature set', s.settings.gmailSignName ? esc(s.settings.gmailSignName) : 'Settings, after connecting Gmail', true)}`
+            : `${check(!!s.connections.msg91, 'MSG91 Hello connected', s.connections.msg91 ? '' : 'Waiting for your manager', true)}
+            ${check(!!p.inboxId && pickedAgents === OWNERS.length, 'Inbox and owners\' Hello agents picked', `${pickedAgents}/${OWNERS.length}`)}`}
             ${check(!!s.connections.apollo, 'Apollo connected', s.connections.apollo ? '' : 'Waiting for your manager', true)}
             ${check(!!s.connections.calendly, 'Calendly connected (tiger@msg91.com)', s.connections.calendly ? '' : 'For meetings booked', true)}
             ${check(s.settings.researchOn, 'Daily research', s.settings.researchOn ? 'On' : 'On hold', true)}
@@ -220,6 +232,7 @@ app.get('/', async (req, res) => {
 
 app.get('/connections', async (req, res) => {
   const s = getState()
+  if (s.connections.gmail && !s.picks.gmail.email) s.picks.gmail.email = await gmailAddress().catch((e) => { console.error('gmail address:', e.message); return null })
   let live = []
   try {
     live = await vsUser().listConnections()
@@ -254,6 +267,7 @@ app.get('/connections', async (req, res) => {
       <div class="card app-card">
         <div class="card-head"><div class="app-title"><img class="app-logo" src="${a.logo}" alt=""><div><h2>${esc(a.label)}</h2><div class="muted small">${esc(a.purpose)}</div></div></div>${status}</div>
         ${!saved || !liveConn || expired ? `<div class="form-row"><button data-connect="${a.slug}">${icon('connections')}${saved ? 'Reconnect' : 'Connect'} ${esc(a.label)}</button></div>` : ''}
+        ${a.slug === 'gmail' && saved ? `<p>Account: <b>${esc(s.picks.gmail.email || 'not read yet')}</b></p>` : ''}
         ${a.slug === 'msg91' && saved ? msg91Picks(s) : ''}
         ${a.slug === 'google-sheets' && saved ? sheetPick() : ''}
       </div>`
@@ -316,6 +330,16 @@ app.get('/settings', (req, res) => {
             ${st.pauseAllSending ? 'Resume sending' : 'Pause all sending'}</button></div>
         </form>
       </div></div>
+      <div class="card" style="margin-top:18px">
+        <h2>Send from</h2>
+        <p>New leads get Mail 1 from <b>${channelOf(st) === 'gmail' ? 'Gmail' : 'MSG91 Hello'}</b>. Follow-ups always stay in the same thread, on the channel their Mail 1 used.</p>
+        <form method="post" action="/settings/channel">
+          <label>Send new mails from <select name="mailChannel"><option value="gmail" ${channelOf(st) === 'gmail' ? 'selected' : ''}>Gmail</option><option value="hello" ${channelOf(st) === 'hello' ? 'selected' : ''}>MSG91 Hello</option></select></label>
+          <label>Gmail signature: name <input name="gmailSignName" maxlength="80" value="${esc(st.gmailSignName)}" placeholder="Set after Gmail is connected"></label>
+          <label>Gmail signature: title <input name="gmailSignTitle" maxlength="120" value="${esc(st.gmailSignTitle)}" placeholder="Partnerships, MSG91"></label>
+          <p class="muted small">The app adds this signature when it sends from Gmail. Test mails work without it; real mails wait until the name is set.</p>
+          <div class="form-row">${whoSelect()}<button>Save</button></div>
+        </form></div>
       <div class="grid g2" style="margin-top:18px"><div class="card">
         <h2>Automatic runs</h2>
         <p>Automatic runs are <b>${st.autoRun ? 'ON' : 'OFF'}</b>. ${st.autoRun ? 'The schedule below runs by itself.' : 'Nothing runs by itself; use the buttons on the Run log page.'}</p>
@@ -328,7 +352,8 @@ app.get('/settings', (req, res) => {
       <div class="card"><h2>Limits</h2>
         <form method="post" action="/settings/limits">
           <label>Follow-up gap (days) <input type="number" name="followUpGapDays" min="1" max="10" value="${st.followUpGapDays}"></label>
-          <label>Daily send cap <input type="number" name="dailySendCap" min="1" max="100" value="${st.dailySendCap}"></label>
+          <label>Daily send cap, Gmail <input type="number" name="gmailDailySendCap" min="1" max="100" value="${st.gmailDailySendCap}"></label>
+          <label>Daily send cap, Hello <input type="number" name="dailySendCap" min="1" max="100" value="${st.dailySendCap}"></label>
           <label>Apollo credits a day <input type="number" name="apolloCreditsPerDay" min="0" max="200" value="${st.apolloCreditsPerDay}"></label>
           <label>Apollo credits a week <input type="number" name="apolloCreditsPerWeek" min="0" max="500" value="${st.apolloCreditsPerWeek}"></label>
           <label>Mail 1 needs approval until <input type="date" name="mail1ApprovalUntil" value="${esc(st.mail1ApprovalUntil || '')}"></label>
@@ -343,7 +368,7 @@ app.get('/settings', (req, res) => {
           <tr><td>Follow-ups</td><td>Every ${st.followUpGapDays}nd day; Sat/Sun move to Mon</td></tr>
           <tr><td>Approval</td><td>${approvalOn(st) ? `Mail 1 only, until ${esc(st.mail1ApprovalUntil)} (cut-off ${st.approvalCutoffIST} IST)` : 'None: all mails send automatically'}. Follow-ups always send automatically.</td></tr>
           <tr><td>Send window</td><td>${st.sendWindowSGT} SGT</td></tr>
-          <tr><td>Daily send cap</td><td>${st.dailySendCap}</td></tr>
+          <tr><td>Daily send cap</td><td>${channelOf(st) === 'gmail' ? st.gmailDailySendCap : st.dailySendCap}</td></tr>
           <tr><td>Apollo credits</td><td>${st.apolloCreditsPerDay} a day, ${st.apolloCreditsPerWeek} a week</td></tr>
         </table>
       </div>`, { subtitle: 'Test mode, sending and the daily schedule' })
@@ -366,12 +391,23 @@ app.post('/settings/research', (req, res) => {
   res.redirect('/settings')
 })
 
+app.post('/settings/channel', (req, res) => {
+  const { who, mailChannel } = req.body
+  if (!who) return res.status(400).send('Pick your name.')
+  if (!['gmail', 'hello'].includes(mailChannel)) return res.status(400).send('Pick Gmail or MSG91 Hello.')
+  const line = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n)
+  const next = { mailChannel, gmailSignName: line(req.body.gmailSignName, 80), gmailSignTitle: line(req.body.gmailSignTitle, 120) }
+  update((s) => Object.assign(s.settings, next))
+  addAudit(who, `Send from ${mailChannel === 'gmail' ? 'Gmail' : 'MSG91 Hello'}; signature: ${next.gmailSignName || 'not set'}`)
+  res.redirect('/settings')
+})
+
 app.post('/settings/limits', (req, res) => {
   const { who } = req.body
   if (!who) return res.status(400).send('Pick your name.')
   const num = (k, lo, hi) => { const n = Math.round(Number(req.body[k])); return Number.isFinite(n) && n >= lo && n <= hi ? n : null }
   const next = {
-    followUpGapDays: num('followUpGapDays', 1, 10), dailySendCap: num('dailySendCap', 1, 100),
+    followUpGapDays: num('followUpGapDays', 1, 10), dailySendCap: num('dailySendCap', 1, 100), gmailDailySendCap: num('gmailDailySendCap', 1, 100),
     apolloCreditsPerDay: num('apolloCreditsPerDay', 0, 200), apolloCreditsPerWeek: num('apolloCreditsPerWeek', 0, 500),
     mailFormat: ['html', 'text'].includes(req.body.mailFormat) ? req.body.mailFormat : null,
     mail1ApprovalUntil: /^\d{4}-\d{2}-\d{2}$/.test(req.body.mail1ApprovalUntil || '') ? req.body.mail1ApprovalUntil : (req.body.mail1ApprovalUntil === '' ? '' : null)
@@ -449,7 +485,7 @@ app.get('/api/viasocket/token', async (req, res) => {
     const slugs = String(req.query.apps || '').split(',').filter((s) => appBySlug[s])
     const serviceIds = Object.fromEntries(await Promise.all(slugs.map(async (s) => [s, await user.serviceIdFor(s)])))
     const actions = Object.fromEntries(slugs.map((s) => [s, appBySlug[s].actions]))
-    res.json({ token, serviceIds, actions })
+    res.json({ token, serviceIds, actions, limited: slugs.filter((s) => appBySlug[s].limited) })
   } catch (e) {
     console.error('token failed:', e.message)
     res.status(500).json({ error: 'Could not start the connection. Try again.' })
@@ -466,7 +502,7 @@ app.post('/api/viasocket/connected', async (req, res) => {
     const prev = getState().connections[slug]
     let scriptId = prev && String(prev.authId) === String(authId) ? prev.scriptId : null
     if (!scriptId) scriptId = (await user.findEnabled(slug)) ?? (await user.enable(slug, authId)).scriptId
-    update((s) => { s.connections[slug] = { authId: String(authId), scriptId, connectedAt: new Date().toISOString() } })
+    update((s) => { s.connections[slug] = { authId: String(authId), scriptId, connectedAt: new Date().toISOString() }; if (slug === 'gmail') s.picks.gmail.email = null })
     addAudit('app', `Connected ${appBySlug[slug].label}`)
     res.json({ ok: true })
   } catch (e) {

@@ -4,7 +4,7 @@ const showError = (t) => { msg.textContent = t || '' }
 
 const slugs = [...document.querySelectorAll('[data-connect]')].map((b) => b.dataset.connect)
 // Load the token on page load, not in the click: browsers block popups opened after an await.
-const { token, serviceIds, actions, error } = await fetch('/api/viasocket/token?apps=' + slugs.join(',')).then((r) => r.json())
+const { token, serviceIds, actions, limited = [], error } = await fetch('/api/viasocket/token?apps=' + slugs.join(',')).then((r) => r.json())
 if (error) showError(error)
 
 const save = (app, authId) =>
@@ -24,6 +24,7 @@ for (const btn of document.querySelectorAll('[data-connect]')) {
     openViasocketConnection(token, serviceIds[app], {
       filteredActions: actions[app],
       skipActionSelection: true,
+      ...(limited.includes(app) ? { limitToActions: true } : {}), // the connection can run only these actions
       onSuccess: ({ data }) => save(app, data.id),
       onError: ({ error }) => showError(error?.message)
     })

@@ -1,7 +1,8 @@
-// Slice 6b: replies. Every 15 minutes, read unreplied open tickets in the Hello inbox,
-// match them to Singapore leads (chat ID first, then sender email or domain), sort them by rules, and act.
+// Slice 6b: replies, every 15 minutes, from both channels.
+// Gmail: open the threads this app started. Hello: read unreplied open tickets in the inbox and match them to Singapore leads (chat ID first, then sender email or domain), sort them by rules, and act.
 // No AI: anything the rules can't place is treated as a real reply, which stops the sequence and alerts the owner.
-import { fresh, updateRow, run } from './sheet.js'
+import { fresh, updateRow, run, scriptFor, NotConnected } from './sheet.js'
+import { readThread, newText, gmailAddress, threadLink } from './gmail.js'
 import { raiseAlert } from './alerts.js'
 import { getState, update, addAudit } from './store.js'
 import { todayIST, addDays, domainOf, EMAIL_RE, shortHash } from './util.js'
@@ -32,7 +33,106 @@ export function returnDate(text, today = todayIST()) {
   return addDays(today, 7)
 }
 
+// One message from a lead, from either channel: sort it, update the lead, raise the alert. Returns its type.
+async function applyReply({ o, id, from, subject, text, link = '' }, { contacts, byEmail, today }) {
+  const type = classify({ from, subject, text })
+  const summary = `${subject ? subject + ': ' : ''}${text.slice(0, 600)}`
+  const now = new Date().toISOString().replace('T', ' ').slice(0, 16)
+
+  if (type === 'Out of office') {
+    await updateRow('Outreach', o._rowNumber, { 'Hold until': returnDate(text, today), 'Stage Note': o['Org Stage'] === 'In conversation' ? undefined : `Out of office until about ${returnDate(text, today)}`, 'Last update': now })
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link }) // recorded, not urgent
+  } else if (type === 'Bounce') {
+    const bad = [...text.matchAll(new RegExp(EMAIL_RE, 'g'))].map((x) => x[0].toLowerCase()).filter((e) => byEmail.has(e))
+    for (const c of contacts.filter((c) => bad.includes(c.Email.toLowerCase()))) await updateRow('Contacts', c._rowNumber, { 'Email status': 'bounced' })
+    await updateRow('Outreach', o._rowNumber, { 'Next mail': 'None', 'Stage Note': `Bounced${bad.length ? ': ' + bad.join(', ') : ''}. Needs a new contact.`, 'Last update': now })
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link })
+    const bouncesToday = (await fresh('Alerts')).filter((a) => a.Type === 'Bounce' && String(a['Received at']).startsWith(today)).length
+    if (bouncesToday >= 3 && !getState().settings.pauseAllSending) {
+      update((st) => { st.settings.pauseAllSending = true })
+      addAudit('agent', 'Paused all sending: 3 or more bounces today')
+      await raiseAlert({ id: `PAUSE-${today}`, type: 'Failure', summary: 'All sending paused automatically: 3 or more bounces today. Resume in Settings.' })
+    }
+  } else if (type === 'Unsubscribe') {
+    await updateRow('Outreach', o._rowNumber, { 'Org Stage': 'Lost', 'Next mail': 'None', 'Stage Note': 'Asked not to be contacted', 'Last update': now })
+    await updateRow('Outreach', o._rowNumber, { 'Do not contact': 'TRUE' }, { raw: false })
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link })
+  } else if (o['Org Stage'] === 'Lost') {
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link }) // already asked not to be contacted
+  } else {
+    // Reply or Referral: the sequence stops and a person takes over.
+    await updateRow('Outreach', o._rowNumber, { 'Org Stage': 'In conversation', 'Next mail': 'None', 'Stage Note': type === 'Referral' ? 'Pointed to someone else' : 'Replied', 'Last update': now })
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link })
+  }
+  // Keep the row in memory in step, for the next message of the same thread.
+  if (type === 'Unsubscribe') o['Org Stage'] = 'Lost'
+  else if ((type === 'Reply' || type === 'Referral') && o['Org Stage'] !== 'Lost') o['Org Stage'] = 'In conversation'
+  return type
+}
+
 export async function checkReplies() {
+  const parts = []
+  let error
+  for (const fn of [checkGmailReplies, checkHelloReplies]) {
+    try { parts.push(await fn()) } catch (e) {
+      if (!(e instanceof NotConnected)) error ??= e // the other channel is still checked
+      else parts.push({ count: 0, summary: e.message, skip: true })
+    }
+  }
+  if (error) throw error
+  const active = parts.filter((p) => !p.skip)
+  return { count: parts.reduce((n, p) => n + p.count, 0), summary: (active.length ? active : parts).map((p) => p.summary).join('; '), skip: !active.length }
+}
+
+// ---------- Gmail ----------
+// Only threads this app started are opened. A reply sent as a separate new mail is not seen (left out for now).
+const context = async () => {
+  const contacts = await fresh('Contacts')
+  return { contacts, byEmail: new Map(contacts.filter((c) => c.Email).map((c) => [c.Email.toLowerCase(), c['Org ID']])), today: todayIST() }
+}
+
+// Handles what is new in one lead's thread and returns the types found. Also called right before each follow-up.
+export async function checkGmailThread(o, seen, ctx) {
+  const types = []
+  for (const m of await readThread(o['Gmail thread ID'])) {
+    const id = `G-${m.messageId}`
+    if (seen.has(id)) continue
+    const bounce = /mailer-daemon|postmaster/i.test(m.email)
+    if (bounce && /\(delay\)|delivery incomplete/i.test(m.subject || '')) continue // Gmail is still trying
+    const text = bounce ? strip(m.plainBody || m.htmlBody) : newText(m)
+    ctx ??= await context()
+    types.push(await applyReply({ o, id, from: m.email, subject: String(m.subject || ''), text, link: threadLink(o['Gmail thread ID']) }, ctx))
+    seen.add(id)
+  }
+  return types
+}
+export const seenAlerts = async () => new Set((await fresh('Alerts')).map((a) => a['Alert ID']))
+
+export async function checkGmailReplies() {
+  await scriptFor('gmail')
+  const since = addDays(todayIST(), -45)
+  const watch = (await fresh('Outreach')).filter((o) => o['Gmail thread ID'] && o['Org Stage'] === 'In outreach' && String(o['Last update']) >= since)
+  if (!watch.length) return { count: 0, summary: 'No Gmail threads to check' }
+  const [seen, ctx] = [await seenAlerts(), await context()]
+  await gmailAddress()
+  let handled = 0
+  const failed = []
+  const queue = [...watch]
+  // Four threads at a time, so a long list still finishes within the 15 minutes.
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let o = queue.shift(); o; o = queue.shift()) {
+      try { handled += (await checkGmailThread(o, seen, ctx)).length } catch (e) {
+        console.error('Gmail thread of', o['Org ID'], e.message)
+        failed.push(`${o['Org ID']}: ${e.message}`)
+      }
+    }
+  }))
+  if (failed.length === watch.length) throw new Error(`No Gmail thread could be read (${failed[0]})`)
+  return { count: handled, summary: `${handled} Gmail replies handled${failed.length ? `, ${failed.length} threads could not be read` : ''}` }
+}
+
+// ---------- MSG91 Hello ----------
+export async function checkHelloReplies() {
   const s = getState()
   const inbox = s.picks.msg91.inboxId
   if (!inbox) return { count: 0, summary: 'Hello inbox not picked yet', skip: true }
@@ -50,7 +150,6 @@ export async function checkReplies() {
   const seen = new Set(alerts.map((a) => a['Alert ID']))
   const today = todayIST()
   let handled = 0
-  let bouncesToday = alerts.filter((a) => a.Type === 'Bounce' && String(a['Received at']).startsWith(today)).length
 
   for (const t of tickets) {
     const chatId = String(t.id ?? t.chat_id ?? '')
@@ -67,32 +166,7 @@ export async function checkReplies() {
     const id = `R-${chatId}-${shortHash(text.slice(0, 500))}`
     if (seen.has(id)) continue
     seen.add(id)
-    const type = classify({ from, subject, text })
-    const summary = `${subject ? subject + ': ' : ''}${text.slice(0, 600)}`
-    const now = new Date().toISOString().replace('T', ' ').slice(0, 16)
-
-    if (type === 'Out of office') {
-      await updateRow('Outreach', o._rowNumber, { 'Hold until': returnDate(text, today), 'Stage Note': `Out of office until about ${returnDate(text, today)}`, 'Last update': now })
-      await raiseAlert({ id, orgId: o['Org ID'], type, from, summary }) // recorded, not urgent
-    } else if (type === 'Bounce') {
-      const bad = [...text.matchAll(new RegExp(EMAIL_RE, 'g'))].map((x) => x[0].toLowerCase()).filter((e) => byEmail.has(e))
-      for (const c of contacts.filter((c) => bad.includes(c.Email.toLowerCase()))) await updateRow('Contacts', c._rowNumber, { 'Email status': 'bounced' })
-      await updateRow('Outreach', o._rowNumber, { 'Next mail': 'None', 'Stage Note': `Bounced${bad.length ? ': ' + bad.join(', ') : ''}. Needs a new contact.`, 'Last update': now })
-      await raiseAlert({ id, orgId: o['Org ID'], type, from, summary })
-      if (++bouncesToday >= 3 && !getState().settings.pauseAllSending) {
-        update((st) => { st.settings.pauseAllSending = true })
-        addAudit('agent', 'Paused all sending: 3 or more bounces today')
-        await raiseAlert({ id: `PAUSE-${today}`, type: 'Failure', summary: 'All sending paused automatically: 3 or more bounces today. Resume in Settings.' })
-      }
-    } else if (type === 'Unsubscribe') {
-      await updateRow('Outreach', o._rowNumber, { 'Org Stage': 'Lost', 'Next mail': 'None', 'Stage Note': 'Asked not to be contacted', 'Last update': now })
-      await updateRow('Outreach', o._rowNumber, { 'Do not contact': 'TRUE' }, { raw: false })
-      await raiseAlert({ id, orgId: o['Org ID'], type, from, summary })
-    } else {
-      // Reply or Referral: the sequence stops and the owner takes over in Hello.
-      await updateRow('Outreach', o._rowNumber, { 'Org Stage': 'In conversation', 'Next mail': 'None', 'Stage Note': type === 'Referral' ? 'Pointed to someone else' : 'Replied', 'Last update': now })
-      await raiseAlert({ id, orgId: o['Org ID'], type, from, summary })
-    }
+    await applyReply({ o, id, from, subject, text }, { contacts, byEmail, today })
     handled++
   }
   return { count: handled, summary: `${handled} replies handled` }

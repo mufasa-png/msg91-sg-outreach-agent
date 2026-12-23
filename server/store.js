@@ -16,6 +16,7 @@ const DEFAULTS = {
   connections: {}, // slug -> { authId, scriptId, connectedAt }
   picks: {
     msg91: { inboxId: null, inboxLabel: null, assignees: {} }, // owner key -> { id, label }
+    gmail: { email: null }, // the connected account's address, read after connecting
     'google-sheets': { spreadsheetId: null, spreadsheetLabel: null }
   },
   settings: {
@@ -28,6 +29,10 @@ const DEFAULTS = {
     sendWindowSGT: '14:00-16:00',
     approvalCutoffIST: '11:15',
     mail1ApprovalUntil: '2027-01-10', // Mail 1 needs a person's approval up to this date (first live week); follow-ups never do
+    mailChannel: 'gmail', // 'gmail' or 'hello': where Mail 1 goes out; follow-ups stay on their Mail 1's channel
+    gmailSignName: '', // who signs mails sent from Gmail; real sending waits until it is set
+    gmailSignTitle: '', // the line under the name; empty = "Partnerships, MSG91"
+    gmailDailySendCap: 20, // low at first to protect the mailbox's reputation
     dailySendCap: 80, // 20 new leads a day plus follow-ups
     apolloCreditsPerDay: 70, // up to 3 reveals per org for 20 orgs, plus the senior loop-ins
     apolloCreditsPerWeek: 240,
@@ -37,6 +42,7 @@ const DEFAULTS = {
     mailFormat: 'html', // 'html' turns [text](url) into links; 'text' sends plain text [VERIFY on first test send]
     holidays: [] // YYYY-MM-DD dates with no sending
   },
+  unrecorded: {}, // Mail ID -> a mail that was sent but not yet written to the sheet
   audit: [] // { at, who, what }
 }
 

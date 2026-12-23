@@ -9,7 +9,7 @@ export const TABS = [
     name: 'Outreach',
     columns: ['Org ID', 'Organisation', 'Owner', 'Org Stage', 'Stage Note', 'Hello link', "Email Id's", 'LinkedIn',
       'Follow-ups sent', 'Meeting booked', 'Meeting date', 'Sign Up link', 'Listing link', 'GTM link',
-      'Next mail', 'Next mail date', 'Hold until', 'Do not contact', 'Hello chat ID', 'Last message ID', 'Mail 1 subject', 'Last update']
+      'Next mail', 'Next mail date', 'Hold until', 'Do not contact', 'Hello chat ID', 'Last message ID', 'Mail 1 subject', 'Last update', 'Gmail thread ID']
   },
   {
     name: 'Mails',
@@ -56,7 +56,7 @@ export const LEGEND = [
   'MSG91 Singapore Partner Pipeline: how this sheet works',
   '',
   'Partner Master: one row per organisation, written by the research agent (Org IDs S001+).',
-  'Outreach: the pipeline, one row per organisation. Owners edit Org Stage, Stage Note, LinkedIn, Meeting booked, Meeting date and the links. Columns O to V are written by the agent: do not edit them.',
+  'Outreach: the pipeline, one row per organisation. Owners edit Org Stage, Stage Note, LinkedIn, Meeting booked, Meeting date and the links. Columns O to W are written by the agent: do not edit them.',
   'Mails: every mail with its draft, approval and send. Approve, edit or reject mails in the app, not here.',
   'Contacts: one row per person found. Alerts: replies and problems. Runs: the agent log.',
   'Meetings: Discovery Call bookings from Calendly that match a Singapore lead, written by the agent.',

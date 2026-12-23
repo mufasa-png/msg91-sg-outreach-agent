@@ -4,6 +4,7 @@ import { rows, fresh, updateRow } from './sheet.js'
 import { unfilled, ownerByShort } from './drafts.js'
 import { JOBS, runJob } from './jobs.js'
 import { getState, OWNERS, addAudit } from './store.js'
+import { channelOf } from './gmail.js'
 import { layout, esc, icon, empty } from './views.js'
 import { istStamp, orgName, firstName, todayIST } from './util.js'
 
@@ -30,7 +31,7 @@ export function mountPages(app) {
       const blocked = !blank(m.Error)
       return `<div class="card mailcard" id="${esc(m['Mail ID'])}">
         <div class="card-head"><div><h2>${esc(org.Organisation || m['Org ID'])} · ${esc(m.Step)}</h2>
-          <div class="muted small">${esc(m['Mail ID'])} · due ${esc(m['Due date'])} · from ${esc(ownerByShort(m.Sender)?.name || m.Sender)}</div></div>
+          <div class="muted small">${esc(m['Mail ID'])} · due ${esc(m['Due date'])} · owner ${esc(ownerByShort(m.Sender)?.name || m.Sender)}${channelOf(st) === 'gmail' ? ` · sent from Gmail, signed ${st.gmailSignName ? `by ${esc(st.gmailSignName)}` : '(name not set yet)'}` : ''}</div></div>
           <div>${tierPill(org['Fit Tier'])} ${st.testMode ? '<span class="pill warn">Test mode</span>' : ''}</div></div>
         ${m.Step === 'Mail 1' ? `<details class="small"><summary>Research behind this lead</summary>
           <p>${esc(org['Fit Reason'])}</p><p><b>Audience:</b> ${esc(org['Target audience'])}<br><b>Detail:</b> ${esc(org['Programme detail'])}
@@ -111,7 +112,7 @@ export function mountPages(app) {
     const sgt = (ist) => { const t = Date.parse(String(ist).replace(' ', 'T') + ':00+05:30'); return isNaN(t) ? '' : new Date(t + 8 * 36e5).toISOString().slice(11, 16) }
     const body = !list.length
       ? empty('calendar', 'No meetings yet', connected
-        ? 'Discovery Call bookings on tiger@msg91.com are checked every 15 minutes. A booking shows here when the booker matches a Singapore lead by email, company domain, a Hello reply or the organisation name in the form.'
+        ? 'Discovery Call bookings on tiger@msg91.com are checked every 15 minutes. A booking shows here when the booker matches a Singapore lead by email, company domain, an earlier reply or the organisation name in the form.'
         : 'Connect Calendly (tiger@msg91.com) on the Connections page. Then Discovery Call bookings that match a Singapore lead show here.')
       : `<div class="card"><table>
           <thead><tr><th>Meeting (IST)</th><th>SGT</th><th>Organisation</th><th>Booked by</th><th>Owner</th><th>Status</th><th>Matched by</th><th></th></tr></thead>
@@ -144,17 +145,17 @@ export function mountPages(app) {
       const o = outreach.find((x) => x['Org ID'] === a['Org ID'])
       const m = master.find((x) => x['Org ID'] === a['Org ID'])
       const to = contacts.find((c) => c['Org ID'] === a['Org ID'] && c.Role === 'To')
-      const vals = { 'First Name': firstName(to?.Name) || '[First Name]', Organisation: orgName(m?.Organisation), 'SENDER NAME': ownerByShort(o?.Owner)?.name || '[SENDER NAME]', 'Original subject': o?.['Mail 1 subject'] || '[Original subject]' }
+      const vals = { 'First Name': firstName(to?.Name) || '[First Name]', Organisation: orgName(m?.Organisation), 'SENDER NAME': (o?.['Gmail thread ID'] && getState().settings.gmailSignName) || ownerByShort(o?.Owner)?.name || '[SENDER NAME]', 'Original subject': o?.['Mail 1 subject'] || '[Original subject]' }
       const keys = a.Type === 'Referral' ? ['internalReferral', 'interested'] : ['interested', 'meetingBooked', 'meetingLater', 'declined', 'internalReferral']
-      return `<details class="small"><summary>Reply templates, filled for this lead (copy into Hello)</summary>
+      return `<details class="small"><summary>Reply templates, filled for this lead (copy into ${o?.['Gmail thread ID'] ? 'Gmail' : 'Hello'})</summary>
         ${keys.map((k) => { const r = renderEmail(k, vals); return `<p><b>${k}</b></p><textarea rows="8" readonly>${esc(r.body)}</textarea>` }).join('')}</details>`
     }
     const card = (a, handled) => `<div class="card">
-      <div class="card-head"><div>${pill(a.Type)} <b>${esc(a['Org ID'] || 'Agent')}</b> <span class="muted small">${esc(a.From)} · ${esc(a['Received at'])}</span></div>
+      <div class="card-head"><div>${pill(a.Type)} <b>${esc(a['Org ID'] || 'Agent')}</b>${(() => { const l = outreach.find((x) => x['Org ID'] === a['Org ID']); return l ? ` ${esc(orgName(l.Organisation))} · ${esc(l.Owner)}` : '' })()} <span class="muted small">${esc(a.From)} · ${esc(a['Received at'])}</span></div>
         ${handled ? `<span class="muted small">Handled by ${esc(a['Handled by'])} · ${esc(a['Handled at'])}</span>` : ''}</div>
-      <p>${esc(a.Summary)}</p>${handled ? '' : templates(a)}
+      <p>${esc(a.Summary)}</p>${/^https:\/\/mail\.google\.com\//.test(a['Hello link'] || '') ? `<p class="small"><a href="${esc(a['Hello link'])}" target="_blank" rel="noopener">Open in Gmail</a> <span class="muted">(works for the connected account)</span></p>` : ''}${handled ? '' : templates(a)}
       ${handled ? '' : `<form method="post" action="/alerts/handled" class="form-row"><input type="hidden" name="id" value="${esc(a['Alert ID'])}">${whoSelect()}<button class="ghost">Mark handled</button></form>`}</div>`
-    const body = (open.length ? open.map((a) => card(a, false)).join('') : empty('alerts', 'No open alerts', 'Replies are checked every 15 minutes. A reply stops the sequence and the ticket is already assigned to the owner in Hello.'))
+    const body = (open.length ? open.map((a) => card(a, false)).join('') : empty('alerts', 'No open alerts', 'Replies are checked every 15 minutes. A reply stops the follow-ups and shows here with the lead it belongs to.'))
       + (done.length ? `<h2 style="margin-top:24px">Handled</h2>${done.map((a) => card(a, true)).join('')}` : '')
     res.send(layout('Alerts', body, { subtitle: `${open.length} open · replies, out-of-office notes, bounces and failures` }))
   })
@@ -185,7 +186,7 @@ export function jobButtons() {
     mail1: 'Drafts Mail 1 for leads that have contacts. Nothing is sent.',
     followups: 'Drafts follow-ups due by the next working day. Nothing is sent.',
     send: st.testMode ? 'Sends up to 3 approved mails, to the test inboxes.' : 'Sends up to 3 approved mails to REAL contacts.',
-    replies: 'Reads the Hello inbox. Sends nothing.',
+    replies: 'Reads replies in the Gmail threads this app started, and in the Hello inbox if it is set up. Sends nothing.',
     meetings: 'Reads Discovery Call bookings in Calendly and matches them to leads. Sends nothing.',
     roll: 'Moves drafts that missed today to the next working day.'
   }

@@ -19,7 +19,7 @@ const spreadsheetId = () => {
   return id
 }
 
-const LABELS = { 'google-sheets': 'Google Sheets', msg91: 'MSG91 Hello', apollo: 'Apollo', calendly: 'Calendly' }
+const LABELS = { 'google-sheets': 'Google Sheets', msg91: 'MSG91 Hello', gmail: 'Gmail', apollo: 'Apollo', calendly: 'Calendly' }
 
 // The script id for an app. On a fresh server a connection made earlier for this app's viaSocket user is adopted.
 // Throws "<App> is not connected" when there is none, which jobs report as a skip.
