@@ -16,8 +16,8 @@ export const JOBS = {
   contacts: { label: 'Find contacts (Apollo)', type: 'Contacts', fn: () => findContacts() },
   mail1: { label: 'Make Mail 1 drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'mail1' }) },
   followups: { label: 'Make follow-up drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'followups' }) },
-  send: { label: 'Send approved mails now', type: 'Send', fn: () => sendDue({ max: 3, force: true }) },
-  sendWindow: { label: 'Send approved mails', type: 'Send', hidden: true, fn: () => sendDue({ max: 3 }) },
+  send: { label: 'Send approved mails now', type: 'Send', lock: 'send', fn: () => sendDue({ max: 3, force: true }) },
+  sendWindow: { label: 'Send approved mails', type: 'Send', hidden: true, lock: 'send', fn: () => sendDue({ max: 3 }) },
   replies: { label: 'Check replies', type: 'Replies', fn: () => checkReplies() },
   meetings: { label: 'Check meetings booked (Calendly)', type: 'Meetings', fn: () => checkMeetings() },
   roll: { label: 'Move unapproved drafts to the next working day', type: 'Drafts', fn: () => rollUnapproved() }
@@ -28,8 +28,9 @@ const running = new Set()
 // Runs one job: logs it in Runs and the Run log when it did something or failed. A missing connection is a quiet skip.
 export async function runJob(name, who = 'schedule') {
   const job = JOBS[name]
-  if (running.has(name)) return { summary: `${job.label}: already running` }
-  running.add(name)
+  const lock = job.lock || name // the button and the schedule never send at the same time
+  if (running.has(lock)) return { summary: `${job.label}: already running` }
+  running.add(lock)
   const startedAt = Date.now()
   try {
     const out = await job.fn()
@@ -49,7 +50,7 @@ export async function runJob(name, who = 'schedule') {
     await raiseAlert({ id: `F-${name}-${todayIST()}`, type: 'Failure', summary: `${job.label} failed: ${e.message}` }).catch(() => {})
     return { count: 0, summary: `Failed: ${e.message}`, failed: true }
   } finally {
-    running.delete(name)
+    running.delete(lock)
   }
 }
 

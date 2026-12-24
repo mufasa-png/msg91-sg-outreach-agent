@@ -4,6 +4,8 @@
 import { fresh, updateRow } from './sheet.js'
 import { raiseAlert } from './alerts.js'
 import { gmailAddress, searchMail, newText, threadLink } from './gmail.js'
+import { INBOX, searchTickets } from './hello.js'
+import { getState, update } from './store.js'
 import { applyReply, classify, context } from './replies.js'
 import { EMAIL_RE, companyDomain, istStamp } from './util.js'
 
@@ -63,32 +65,52 @@ export function matchMail(m, list, own) {
   return { sure: false, leads: live.filter(sameSubject) }
 }
 
+// How each channel finds separate mails. `wanted` are the leads to look for, `all` every active lead of the channel.
+export const GMAIL = {
+  key: 'Gmail thread ID', id: 'G', link: threadLink, own: gmailAddress,
+  async * search(wanted) { for (let i = 0; i < wanted.length; i += 10) yield await searchMail(queryFor(wanted.slice(i, i + 10))) }
+}
+// Hello has no such search: tickets changed since the last complete check are looked at, with an hour of overlap.
+export const HELLO = {
+  key: 'Hello chat ID', id: 'H', link: () => '', own: async () => INBOX,
+  async * search(wanted, all, ourThreads) {
+    const startedAt = Date.now()
+    const last = getState().helloCheckedAt
+    const oldest = Math.min(...all.map((p) => p.at))
+    const since = last ? Math.max(oldest, last - 3600_000) : oldest
+    const found = await searchTickets(since, (m) => isDaemon(m.email) || matchMail(m, all, INBOX).leads.length, ourThreads)
+    // A ticket can hold mails from before our Mail 1: those are not replies to it.
+    yield found.filter((m) => m.at >= Math.min(...(isDaemon(m.email) ? all : matchMail(m, all, INBOX).leads).map((p) => p.at)))
+    update((s) => { s.helloCheckedAt = startedAt }) // reached only after every mail found was handled
+  }
+}
+
 // Searches for the given leads (Outreach rows) and acts on what is new. Returns [{ orgId, type }].
-export async function searchLeads(leads, seen, ctx) {
+export async function searchLeads(leads, seen, ctx, ch = GMAIL) {
   const [mails, outreach] = await Promise.all([fresh('Mails'), fresh('Outreach')])
   const wanted = leads.map((o) => profile(o, mails)).filter((p) => p?.people.length).sort((a, b) => a.at - b.at)
   if (!wanted.length) return []
-  const own = await gmailAddress()
+  const own = await ch.own()
   // Every active lead is compared, not only the ones searched for, so a mail that fits two leads is never taken as certain.
   const rowOf = new Map(leads.map((o) => [o['Org ID'], o]))
-  const all = outreach.filter((o) => o['Gmail thread ID'] && (o['Org Stage'] === 'In outreach' || rowOf.has(o['Org ID'])))
+  const all = outreach.filter((o) => o[ch.key] && (o['Org Stage'] === 'In outreach' || rowOf.has(o['Org ID'])))
     .map((o) => profile(rowOf.get(o['Org ID']) || o, mails)).filter(Boolean)
-  const ourThreads = new Set(outreach.map((o) => o['Gmail thread ID']).filter(Boolean)) // read by the thread check
+  const ourThreads = new Set(outreach.map((o) => String(o[ch.key] || '')).filter(Boolean)) // read by the thread check
   const done = []
   const handled = new Set()
 
-  for (let i = 0; i < wanted.length; i += 10) {
-    for (const m of await searchMail(queryFor(wanted.slice(i, i + 10)))) {
+  for await (const mails of ch.search(wanted, all, ourThreads)) {
+    for (const m of mails) {
       if (!m.messageId || ourThreads.has(m.threadId) || handled.has(m.messageId)) continue
       handled.add(m.messageId)
-      const link = threadLink(m.threadId)
+      const link = ch.link(m.threadId)
 
       if (isDaemon(m.email)) { // only a bounce that names one of our people counts
         if (/\(delay\)|delivery incomplete/i.test(m.subject)) continue
         const text = (m.plainBody || m.htmlBody.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ')
         const named = emailsIn(text)
         const p = all.find((x) => x.people.some((e) => named.includes(e)))
-        const id = `G-${m.messageId}`
+        const id = `${ch.id}-${m.messageId}`
         if (!p || seen.has(id)) continue
         seen.add(id)
         ctx ??= await context()
@@ -104,7 +126,7 @@ export async function searchLeads(leads, seen, ctx) {
       const away = classify({ from: m.email, subject: m.subject, text }) === 'Out of office'
       if (!exact && (automatic || away)) continue
       if (sure && !automatic) {
-        const id = `G-${m.messageId}`
+        const id = `${ch.id}-${m.messageId}`
         if (seen.has(id)) continue
         seen.add(id)
         ctx ??= await context()

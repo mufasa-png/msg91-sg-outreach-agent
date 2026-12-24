@@ -4,6 +4,8 @@ import { renderEmail, agentRules } from '../mail-templates/msg91_outreach_templa
 import { fresh, addRows } from './sheet.js'
 import { raiseAlert } from './alerts.js'
 import { getState, OWNERS } from './store.js'
+import { channelOf } from './gmail.js'
+import { helloSigner } from './hello.js'
 import { todayIST, nextWorkingDay, orgName, firstName, isTrue, istStamp } from './util.js'
 
 // Only Mail 1 needs a person's approval, and only up to settings.mail1ApprovalUntil (the first live week).
@@ -14,6 +16,14 @@ export const needsApproval = (step, st, today) => step === 1 && approvalOn(st, t
 export const STEP_TEMPLATE = Object.fromEntries(agentRules.sequence.map((k, i) => [i + 1, k])) // 1 initial ... 5 finalFollowUp4
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
 export const ownerByShort = (s) => OWNERS.find((o) => o.short === s)
+
+// Puts another name in the sign-off, when it still is one of the three owners' names.
+export function signBody(body, name) {
+  if (!name) return body
+  const text = String(body).trimEnd()
+  const old = OWNERS.map((o) => `Best regards,\n${o.name}\nPartnerships, MSG91`).find((x) => text.endsWith(x))
+  return old ? text.slice(0, -old.length) + `Best regards,\n${name}\nPartnerships, MSG91` : body
+}
 
 // [text] not followed by "(" is a placeholder; [text](url) is a link.
 export const unfilled = (text) => [...String(text).matchAll(/\[([^\]\n]+)\](?!\()/g)].map((m) => m[0])
@@ -67,9 +77,11 @@ export async function makeDrafts({ mode }) {
     if (d.error) { blocked.push(`${o['Org ID']} (${d.error})`); continue }
     if (d.gaps.length) blocked.push(`${id} needs ${d.gaps.join(', ')}`)
     const auto = !d.gaps.length && !needsApproval(step, st, today)
+    // Same choice as when sending: Mail 1 uses the current channel, a follow-up the channel of its thread.
+    const viaHello = step === 1 ? channelOf(st) === 'hello' : !o['Gmail thread ID']
     rows.push({
       'Mail ID': id, 'Org ID': o['Org ID'], Step: `Mail ${step}`, Sender: o.Owner, To: d.to, Cc: d.cc,
-      Subject: d.subject, Body: d.body, Status: auto ? 'Approved' : 'Draft', 'Due date': due < today ? today : due,
+      Subject: d.subject, Body: viaHello ? signBody(d.body, helloSigner()) : d.body, Status: auto ? 'Approved' : 'Draft', 'Due date': due < today ? today : due,
       ...(auto ? { 'Approved by': 'Agent (auto)', 'Approved at': istStamp() } : {}),
       'Test mode': st.testMode ? 'Yes' : 'No', Error: d.gaps.length ? `Fill before approving: ${d.gaps.join(', ')}` : ''
     })

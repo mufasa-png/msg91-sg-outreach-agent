@@ -1,6 +1,7 @@
 // The Google Sheet is the database. Every read and write goes through viaSocket's Google Sheets actions.
 import { viasocket, vsUser } from './viasocket.js'
 import { getState, update, addAudit } from './store.js'
+import { retryRead, tempStatus } from './util.js'
 
 // Numeric tab ids of the Singapore sheet (viaSocket's sheet_id is the tab's sheetId).
 export const TAB_IDS = {
@@ -42,11 +43,15 @@ export async function run(slug, action, version, input) {
   return viasocket.runAction(await scriptFor(slug), action, input, { version })
 }
 
+// Google allows a limited number of reads a minute; viaSocket passes that on as status 400 with 429 inside.
+const temporary = (e) => e.name === 'TimeoutError' || e.status === null || tempStatus(Number(e.status)) || tempStatus(Number(e.body?.errorMsg?.status))
+
 // All data rows of a tab as objects keyed by header, each with _rowNumber. An empty tab gives [].
 export async function readRows(tab) {
   try {
-    const r = await viasocket.runAction(await sheetsScript(), 'List_Rows_in_Sheet',
-      { spreadSheet_id: spreadsheetId(), sheet_id: TAB_IDS[tab], column_key: true }, { version: 'v32' })
+    const script = await sheetsScript()
+    const r = await retryRead(() => viasocket.runAction(script, 'List_Rows_in_Sheet',
+      { spreadSheet_id: spreadsheetId(), sheet_id: TAB_IDS[tab], column_key: true }, { version: 'v32' }), temporary, [5_000, 20_000, 40_000])
     return Array.isArray(r) ? r : r?.data || []
   } catch (e) {
     if (/Only headers are present/i.test(e.message) || e.body?.data?.length === 0) return []

@@ -72,3 +72,17 @@ export const shortHash = (s) => {
   return (h >>> 0).toString(36)
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// Runs a READ again after a temporary error, waiting a little longer each time. Never use it for sending or writing.
+// RETRY_SCALE=0 removes the waits in the test scripts.
+export async function retryRead(fn, temporary, waits, maxMs = 90_000) {
+  const startedAt = Date.now()
+  for (let i = 0; ; i++) {
+    try { return await fn() } catch (e) {
+      const wait = waits[i] * Number(process.env.RETRY_SCALE ?? 1)
+      if (i >= waits.length || !temporary(e) || Date.now() - startedAt + wait > maxMs) throw e
+      await sleep(wait)
+    }
+  }
+}
+export const tempStatus = (s) => s === 429 || s >= 500

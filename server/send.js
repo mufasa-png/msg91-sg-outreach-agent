@@ -1,13 +1,14 @@
 // Slice 6a: send approved mails through Gmail or MSG91 Hello (Settings: "Send from").
 // A follow-up always uses the channel its Mail 1 went out on. Hello also assigns the ticket to the owner.
 // Test mode: To becomes the owner's test inbox, Cc is dropped, and a top line says where it would have gone.
-import { fresh, updateRow, run } from './sheet.js'
+import { fresh, updateRow, run, NotConnected } from './sheet.js'
 import { raiseAlert } from './alerts.js'
 import { getState, update } from './store.js'
 import { channelOf, gmailBlocked, gmailSend } from './gmail.js'
-import { checkGmailThread, seenAlerts } from './replies.js'
-import { searchLeads, pausedLeads } from './inbox.js'
-import { ownerByShort } from './drafts.js'
+import { helloDirect, helloBlocked, helloSend, helloAssign, helloSigner } from './hello.js'
+import { checkGmailThread, checkHelloThread, seenAlerts } from './replies.js'
+import { searchLeads, pausedLeads, GMAIL, HELLO } from './inbox.js'
+import { ownerByShort, signBody } from './drafts.js'
 import { todayIST, istStamp, nextWorkingDay, followUpDate, isWorkingDay, isTrue, sleep } from './util.js'
 
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
@@ -30,7 +31,7 @@ export function signAs(body, ownerName, st) {
 
 export function outgoing(mail, st, via = 'hello') {
   const owner = ownerByShort(mail.Sender)
-  let body = via === 'gmail' ? signAs(mail.Body, owner?.name, st) : mail.Body
+  let body = via === 'gmail' ? signAs(mail.Body, owner?.name, st) : signBody(mail.Body, helloSigner())
   let to = mail.To
   let cc = mail.Cc || ''
   if (st.testMode) {
@@ -54,7 +55,7 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
   const main = channelOf(st)
   const cap = main === 'gmail' ? st.gmailDailySendCap : st.dailySendCap
   const blockedBy = {} // channel -> why it cannot send now ('' = ready)
-  const blocked = async (via) => (blockedBy[via] ??= via === 'gmail' ? await gmailBlocked(st) : p.inboxId ? '' : 'Hello inbox not picked yet')
+  const blocked = async (via) => (blockedBy[via] ??= via === 'gmail' ? await gmailBlocked(st) : await helloBlocked())
   const why = await blocked(main)
 
   const [mails, outreach, alerts] = await Promise.all([fresh('Mails'), fresh('Outreach'), fresh('Alerts')])
@@ -95,13 +96,14 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
     if (step > 1 && !st.testMode && mails.some((x) => x['Mail ID'] === `${m['Org ID']}-M1` && x['Test mode'] === 'Yes')) { await fail(m, 'Mail 1 was only a test, so there is no real thread to reply in'); continue }
 
     if (sent > 0) await sleep(gapMs)
-    // Look for a reply once more just before a follow-up, in the thread and as a separate mail. If Gmail cannot be read, the mail waits.
-    if (via === 'gmail' && step > 1) {
+    // Look for a reply once more just before a follow-up, in the thread and as a separate mail. If the mailbox cannot be read, the mail waits.
+    const direct = via === 'hello' && helloDirect()
+    if ((via === 'gmail' || direct) && step > 1) {
       let types
       try {
         const seen = await seenAlerts()
-        types = await checkGmailThread(o, seen)
-        if (!types.length) types = (await searchLeads([o], seen)).filter((x) => x.orgId === o['Org ID']).map((x) => x.type)
+        types = await (direct ? checkHelloThread : checkGmailThread)(o, seen)
+        if (!types.length) types = (await searchLeads([o], seen, undefined, direct ? HELLO : GMAIL)).filter((x) => x.orgId === o['Org ID']).map((x) => x.type)
       } catch (e) { notes.push(`${m['Mail ID']} waits: ${e.message}`); continue }
       if (types.some((t) => !['Out of office', 'Possible reply'].includes(t))) { await updateRow('Mails', m._rowNumber, { Status: 'Skipped', Error: 'The lead replied or the mail bounced' }); continue }
       if (types.length) continue
@@ -111,10 +113,22 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
       if (open.has(m['Org ID']) || (row['Hold until'] && row['Hold until'] > today)) continue
     }
     const done = { via, to: out.to, cc: out.cc }
+    // Hello gives a ticket to whoever answers in it, even when the answer fails, so the owner gets it back every time.
+    const giveToOwner = async (chatId, what) => {
+      if (via !== 'hello' || !chatId || !assignee) return
+      try {
+        if (direct) await helloAssign(chatId, assignee.id)
+        else await run('msg91', 'Assign_or_Unassign_Ticket', 'v4', { inbox_id: p.inboxId, chat_id: String(chatId), operation: 'assign', assignee_type: 'agent', assignee_id: String(assignee.id), type: 'mail' })
+      } catch (e) {
+        await raiseAlert({ id: `A-${m['Mail ID']}`, orgId: m['Org ID'], type: 'Failure', summary: `${what}, but assigning the ticket to ${out.owner.short} failed: ${e.message}` })
+      }
+    }
     try {
       if (via === 'gmail') {
         const ids = await gmailSend({ step, threadId: o['Gmail thread ID'], to: out.to, cc: out.cc, subject: m.Subject, content: out.content, isHtml: st.mailFormat !== 'text', fromName: st.gmailSignName })
         Object.assign(done, ids)
+      } else if (direct) {
+        Object.assign(done, await helloSend({ step, chatId: o['Hello chat ID'], messageId: o['Last message ID'], to: out.to, cc: out.cc, subject: m.Subject, content: out.content }))
       } else {
         const input = step === 1
           ? { email_mode: { is_reply: false }, email_config: { inbox_id: p.inboxId, to: out.to }, email_content: { subject: m.Subject, content: out.content }, ...(out.cc ? { recipients_extra: { cc: out.cc } } : {}) }
@@ -124,20 +138,16 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
         Object.assign(done, idsOf(r))
       }
     } catch (e) {
+      if (e instanceof NotConnected) { blockedBy[via] = e.message; waits.add(e.message); continue } // nothing went out: it waits for a new sign-in
       await fail(m, e.message)
+      if (step > 1) await giveToOwner(o['Hello chat ID'], 'Not sent')
       continue
     }
     sent++
     done.at = istStamp()
     update((x) => { x.unrecorded[m['Mail ID']] = done })
     await record(m, o, step, done, st, today)
-    if (via === 'hello' && step === 1 && done.chatId) {
-      try {
-        await run('msg91', 'Assign_or_Unassign_Ticket', 'v4', { inbox_id: p.inboxId, chat_id: String(done.chatId), operation: 'assign', assignee_type: 'agent', assignee_id: String(assignee.id), type: 'mail' })
-      } catch (e) {
-        await raiseAlert({ id: `A-${m['Mail ID']}`, orgId: m['Org ID'], type: 'Failure', summary: `Sent, but assigning the ticket to ${out.owner.short} failed: ${e.message}` })
-      }
-    }
+    await giveToOwner(done.chatId || o['Hello chat ID'], 'Sent')
   }
   if (!sent && waits.size) return { count: 0, summary: [...waits].join('; '), note: notes.join('; '), skip: true }
   return { count: sent, summary: `${sent} sent${st.testMode ? ' to test inboxes' : ''}`, note: notes.join('; ') }

@@ -3,7 +3,8 @@
 // No AI: anything the rules can't place is treated as a real reply, which stops the sequence and alerts the owner.
 import { fresh, updateRow, run, scriptFor, NotConnected } from './sheet.js'
 import { readThread, newText, gmailAddress, threadLink } from './gmail.js'
-import { searchLeads } from './inbox.js'
+import { searchLeads, HELLO } from './inbox.js'
+import { helloDirect, ensureCompany, readTicket } from './hello.js'
 import { raiseAlert } from './alerts.js'
 import { getState, update, addAudit } from './store.js'
 import { todayIST, istStamp, addDays, domainOf, EMAIL_RE, shortHash } from './util.js'
@@ -141,7 +142,50 @@ export async function checkGmailReplies() {
 }
 
 // ---------- MSG91 Hello ----------
+// Direct sign-in: what is new in one lead's ticket. A mail Hello could not deliver counts as a bounce.
+export async function checkHelloThread(o, seen, ctx) {
+  const types = []
+  const { incoming, undelivered } = await readTicket(o['Hello chat ID'])
+  const list = [
+    ...undelivered.map((m) => ({ id: `HF-${m.messageId}`, from: 'mailer-daemon@hello', subject: 'Undeliverable', text: `Hello could not deliver this mail to ${[].concat(m.to || []).join(', ')}` })),
+    ...incoming.map((m) => ({ id: `H-${m.messageId}`, from: m.email, subject: m.subject, text: /mailer-daemon|postmaster/i.test(m.email) ? strip(m.htmlBody) : newText(m) }))
+  ]
+  for (const m of list) {
+    if (seen.has(m.id)) continue
+    if (/mailer-daemon|postmaster/i.test(m.from) && /\(delay\)|delivery incomplete/i.test(m.subject)) continue // still trying
+    ctx ??= await context()
+    types.push(await applyReply({ o, ...m }, ctx))
+    seen.add(m.id)
+  }
+  return types
+}
+
+async function checkHelloDirect() {
+  const since = addDays(todayIST(), -45)
+  const watch = (await fresh('Outreach')).filter((o) => o['Hello chat ID'] && o['Org Stage'] === 'In outreach' && String(o['Last update']) >= since)
+  if (!watch.length) return { count: 0, summary: 'No Hello tickets to check' }
+  await ensureCompany()
+  const [seen, ctx] = [await seenAlerts(), await context()]
+  let handled = 0
+  const failed = []
+  const queue = [...watch]
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let o = queue.shift(); o; o = queue.shift()) {
+      try { const types = await checkHelloThread(o, seen, ctx); handled += types.length } catch (e) {
+        if (e instanceof NotConnected) throw e
+        console.error('Hello ticket of', o['Org ID'], e.message)
+        failed.push(`${o['Org ID']}: ${e.message}`)
+      }
+    }
+  }))
+  if (failed.length === watch.length) throw new Error(`No Hello ticket could be read (${failed[0]})`)
+  const apart = await searchLeads(watch.filter((o) => o['Org Stage'] === 'In outreach'), seen, ctx, HELLO)
+  const maybe = apart.filter((x) => x.type === 'Possible reply').length
+  return { count: handled + apart.length, summary: `${handled + apart.length - maybe} Hello replies handled${maybe ? `, ${maybe} possible replies to confirm in Alerts` : ''}${failed.length ? `, ${failed.length} tickets could not be read` : ''}` }
+}
+
 export async function checkHelloReplies() {
+  if (helloDirect()) return checkHelloDirect()
   const s = getState()
   const inbox = s.picks.msg91.inboxId
   if (!inbox) return { count: 0, summary: 'Hello inbox not picked yet', skip: true }

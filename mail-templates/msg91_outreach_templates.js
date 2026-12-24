@@ -8,7 +8,7 @@ const programUrl = 'https://msg91.com/startups';
 const calendarUrl = 'https://calendly.com/tigermsg91/msg91-for-startups-discovery-call';
 const signature = 'Best regards,\n[SENDER NAME]\nPartnerships, MSG91';
 // Links are written out in full, never hidden behind text, and end their line.
-const calendar = `You can pick a time that works for you here:\n${calendarUrl}`;
+const calendar = `You can pick a time that works for you here: ${calendarUrl}`;
 const body = (text) => `${text}\n\n${signature}`;
 const follow = (text) => ({ subject: 'Re: [Original subject]', body: body(text) });
 
@@ -29,8 +29,7 @@ What we’d offer [Organisation] founders
 - Free access to Hello Premium and onboarding support from our team
 - A founder session on user verification and customer messaging
 
-You can find the MSG91 Startup Program details here:
-${programUrl}
+You can find the MSG91 Startup Program details here: ${programUrl}
 
 Would you be open to a short conversation about offering the program to eligible startups in [Organisation]'s network?
 
@@ -51,8 +50,7 @@ ${calendar}`),
 
 Just checking back on my earlier emails about partnering with [Organisation] to make MSG91’s Startup Program available to eligible startups in your network.
 
-Program details:
-${programUrl}
+Program details: ${programUrl}
 
 Would this be worth exploring? I’d be glad to hear your thoughts and discuss next steps.
 
@@ -63,8 +61,7 @@ If someone else handles startup partnerships or founder benefits, I’d apprecia
 
 Just checking in once more on my earlier emails about partnering with [Organisation] to make MSG91’s Startup Program available to eligible startups in your community.
 
-Program details:
-${programUrl}
+Program details: ${programUrl}
 
 Would you be open to a brief conversation to see whether this could be a fit?
 
@@ -75,16 +72,14 @@ If someone else handles [relevant partnerships or founder benefits], I’d appre
 
 I wanted to make one final check on my earlier emails about partnering with [Organisation] to make MSG91’s Startup Program available to eligible founders in your network.
 
-Would this be worth exploring? If so, you can pick a time that works for you here:
-${calendarUrl}
+Would this be worth exploring? If so, you can pick a time that works for you here: ${calendarUrl}
 
 If the timing isn’t right, no problem. I’ll leave it here for now.`),
   interested: follow(`Hi [First Name],
 
 Thank you for getting back to us. It’s great to hear you’re interested in exploring the MSG91 Startup Program for [Organisation]'s founders.
 
-We’d be happy to discuss the benefits and next steps on a brief call. You can pick a convenient time here:
-${calendarUrl}
+We’d be happy to discuss the benefits and next steps on a brief call. You can pick a convenient time here: ${calendarUrl}
 
 Looking forward to speaking with you.`),
   meetingBooked: follow(`Hi [First Name],

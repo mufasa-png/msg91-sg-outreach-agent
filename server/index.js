@@ -13,6 +13,8 @@ import { creditsUsed } from './contacts.js'
 import { approvalOn } from './drafts.js'
 import { channelOf, gmailAddress } from './gmail.js'
 import { pausedLeads } from './inbox.js'
+import { startSignIn, finishSignIn, helloStatus, helloAccount, helloInboxes, renew, forget, pickCompany, companyOk } from './hello-mcp.js'
+import { setupHello, INBOX } from './hello.js'
 import { todayIST } from './util.js'
 
 const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'APP_PASSWORD_HASH', 'SESSION_SECRET']
@@ -198,7 +200,7 @@ app.get('/', async (req, res) => {
             ${check(!!process.env.SPREADSHEET_ID, 'Pipeline sheet created', process.env.SPREADSHEET_ID ? `<a href="https://docs.google.com/spreadsheets/d/${esc(process.env.SPREADSHEET_ID)}" target="_blank" rel="noopener">Open</a>` : '')}
             ${viaGmail ? `${check(!!s.connections.gmail, 'Gmail connected', s.connections.gmail ? esc(s.picks.gmail.email || '') : 'Waiting for your manager', true)}
             ${check(!!s.settings.gmailSignName, 'Gmail signature set', s.settings.gmailSignName ? esc(s.settings.gmailSignName) : 'Settings, after connecting Gmail', true)}`
-            : `${check(!!s.connections.msg91, 'MSG91 Hello connected', s.connections.msg91 ? '' : 'Waiting for your manager', true)}
+            : `${check(!!s.connections.msg91 || helloStatus().connected, 'MSG91 Hello connected', helloStatus().needsSignIn ? 'Signed out: connect again' : '', true)}
             ${check(!!p.inboxId && pickedAgents === OWNERS.length, 'Inbox and owners\' Hello agents picked', `${pickedAgents}/${OWNERS.length}`)}`}
             ${check(!!s.connections.apollo, 'Apollo connected', s.connections.apollo ? '' : 'Waiting for your manager', true)}
             ${check(!!s.connections.calendly, 'Calendly connected (tiger@msg91.com)', s.connections.calendly ? '' : 'For meetings booked', true)}
@@ -230,6 +232,83 @@ app.get('/', async (req, res) => {
       </div>`, { subtitle: 'MSG91 Startup Program partner outreach in Singapore' })
   )
 })
+
+// ---------- MSG91 Hello, signed in directly (MCP) ----------
+const HELLO_COOKIE = 'sg_hello_state'
+const HELLO_BACK = '/connections/hello/callback'
+// Hello sends the browser back here after sign-in: only this app's own addresses are used.
+function ownAddress(req) {
+  if (process.env.NODE_ENV !== 'production' && req.hostname === 'localhost') return `http://localhost:${process.env.PORT || 3300}`
+  return process.env.PUBLIC_URL || 'https://msg91-sg-outreach.embarko.app'
+}
+const helloCookie = (req) => ({ httpOnly: true, sameSite: 'lax', secure: ownAddress(req).startsWith('https'), path: HELLO_BACK })
+const helloBack = (res, note) => res.redirect('/connections?hello=' + encodeURIComponent(note) + '#hello')
+
+app.post('/connections/hello/start', async (req, res) => {
+  try {
+    const { url, state } = await startSignIn(ownAddress(req) + HELLO_BACK)
+    res.cookie(HELLO_COOKIE, state, { ...helloCookie(req), maxAge: 10 * 60_000 })
+    res.redirect(303, url)
+  } catch (e) { console.error('hello start:', e.message); helloBack(res, e.message) }
+})
+app.get(HELLO_BACK, async (req, res) => {
+  const cookieState = req.cookies?.[HELLO_COOKIE]
+  res.clearCookie(HELLO_COOKIE, helloCookie(req))
+  try {
+    if (req.query.error) throw new Error('Hello sign-in was cancelled or refused.')
+    await finishSignIn({ code: String(req.query.code || ''), state: String(req.query.state || ''), cookieState })
+    addAudit('app', 'Signed in to MSG91 Hello')
+    helloBack(res, 'Signed in.')
+  } catch (e) { console.error('hello callback:', e.message); helloBack(res, e.message) }
+})
+// Proves the sign-in can be renewed without a person.
+app.post('/connections/hello/check', async (req, res) => {
+  try {
+    if (helloStatus().canRenew) await renew()
+    const { current } = await helloAccount()
+    if (!companyOk(current)) throw new Error(`Hello is now open in ${current.name}, not ${helloStatus().companyName}. Pick the company again.`)
+    const { missing } = await setupHello()
+    helloBack(res, `Working. ${INBOX} found${missing.length ? `, but no Hello agent for ${missing.join(', ')}` : ', all owners matched'}${helloStatus().canRenew ? ', and the sign-in was renewed' : ''}.`)
+  } catch (e) { console.error('hello check:', e.message); helloBack(res, e.message) }
+})
+app.post('/connections/hello/company', async (req, res) => {
+  try {
+    const c = await pickCompany(req.body.id)
+    addAudit('app', `MSG91 Hello company: ${c.name}`)
+    const { missing } = await setupHello()
+    helloBack(res, `Now using ${c.name}.${missing.length ? ` No Hello agent found for ${missing.join(', ')}.` : ' All owners matched.'}`)
+  } catch (e) { console.error('hello company:', e.message); helloBack(res, e.message) }
+})
+app.post('/connections/hello/forget', (req, res) => { forget(); addAudit('app', 'Removed the MSG91 Hello sign-in'); helloBack(res, 'Removed from this app.') })
+
+async function helloCard(note) {
+  const h = helloStatus()
+  const when = (iso) => new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  let info = ''
+  if (h.connected) {
+    const [who, list] = await Promise.allSettled([helloAccount(), helloInboxes()])
+    const bad = [who, list].find((x) => x.status === 'rejected')
+    if (bad) console.error('hello card:', bad.reason.message)
+    info = `<table class="kv">
+      <tr><td>Signed in as</td><td>${who.status === 'fulfilled' ? esc([who.value.name, who.value.email].filter(Boolean).join(', ') || 'not given') : 'could not be read'}</td></tr>
+      ${who.status === 'fulfilled' ? `<tr><td>Company</td><td><form method="post" action="/connections/hello/company" class="form-row" style="margin:0"><select name="id">${who.value.companies.map((c) => `<option value="${esc(c.id)}"${c.id === who.value.current.id ? ' selected' : ''}>${esc(c.name)} (${esc(c.key)})</option>`).join('')}</select><button>Use this company</button></form>${companyOk(who.value.current) ? '' : `<p class="error">Hello moved to ${esc(who.value.current.name)}. Pick ${esc(h.companyName)} again.</p>`}</td></tr>` : ''}
+      <tr><td>partners@msg91.com</td><td>${list.status !== 'fulfilled' ? 'could not be checked' : list.value.some((i) => i.email?.toLowerCase() === 'partners@msg91.com') ? '<span class="pill on">Found</span>' : '<span class="pill warn">Not in this company</span>'}</td></tr>
+      <tr><td>Mail inboxes</td><td>${list.status === 'fulfilled' ? esc(list.value.map((i) => i.email || i.name).join(', ') || 'none') : 'could not be read'}</td></tr>
+      <tr><td>Tickets go to</td><td>${esc(OWNERS.map((o) => `${o.short}: ${getState().picks.msg91.assignees[o.key]?.label || 'not matched'}`).join(' · '))}</td></tr>
+      <tr><td>Sign-in</td><td>${h.canRenew ? 'renews by itself' : 'cannot renew by itself'}${h.expiresAt ? `, next by ${when(h.expiresAt)}` : ', no end time given'} (last ${when(h.renewedAt)})</td></tr></table>
+      ${bad ? `<p class="error">${esc(bad.reason.message)}</p>` : ''}`
+  }
+  const now = helloStatus() // the calls above may have found that the sign-in ended
+  const pill = !now.saved ? '<span class="pill off">Not connected</span>' : now.needsSignIn ? '<span class="pill warn">Signed out: connect again</span>' : '<span class="pill on">Connected</span>'
+  return `<div class="card app-card" id="hello">
+    <div class="card-head"><div class="app-title"><img class="app-logo" src="/static/msg91.svg" alt=""><div><h2>MSG91 Hello (direct sign-in)</h2><div class="muted small">Signs in with one person's Hello account, which needs access to partners@msg91.com. Sends mails and follow-ups, assigns each ticket to its owner, and finds replies.</div></div></div>${pill}</div>
+    ${note ? `<p><b>${esc(note)}</b></p>` : ''}${info}
+    <div class="form-row">
+      ${now.connected ? `<form method="post" action="/connections/hello/check"><button>Test connection</button></form>` : ''}
+      <form method="post" action="/connections/hello/start"><button>${icon('connections')}${now.connected ? 'Use another account' : now.saved ? 'Connect Hello again' : 'Connect Hello'}</button></form>
+      ${now.saved ? '<form method="post" action="/connections/hello/forget"><button class="danger">Remove</button></form>' : ''}
+    </div></div>`
+}
 
 app.get('/connections', async (req, res) => {
   const s = getState()
@@ -275,12 +354,13 @@ app.get('/connections', async (req, res) => {
   }).join('')
   res.send(
     layout('Connections', `
+      ${await helloCard(String(req.query.hello || '').slice(0, 200))}
       ${rows}
       <div class="card app-card"><div class="card-head"><div class="app-title"><img class="app-logo" src="https://stuff.thingsofbrand.com/github.com/images/img65d45fd9b8_github.jpg" alt=""><div><h2>GitHub</h2><div class="muted small">Daily lead research runs here, in the private repo, even when laptops are off.</div></div></div><span class="pill on">Repo and token set</span></div></div>`
       + `
       <p id="msg" class="error"></p>
       <script src="https://flow.viasocket.com/connect.js"></script>
-      <script type="module" src="/static/connections.js"></script>`, { subtitle: 'Each app signs in through viaSocket. This app never sees or stores passwords or API keys.' })
+      <script type="module" src="/static/connections.js"></script>`, { subtitle: 'Apps sign in through viaSocket, or on the Hello sign-in page. This app never sees your passwords.' })
   )
 })
 
