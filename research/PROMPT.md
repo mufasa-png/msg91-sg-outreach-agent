@@ -9,7 +9,7 @@ You are researching partner organisations for the MSG91 Startup Program in Singa
 ## Task
 Today is {{TODAY}}. Find **{{COUNT}} new organisations** in Singapore that qualify (Fit Tier High, Medium or Low). Aim for a mix of types in the batch, as the playbook says.
 
-Keep going until you have {{COUNT}}. You have plenty of time and turns, so do not stop early:
+Keep going until you have {{COUNT}}. The app counts the accepted leads after you finish and starts another round if there are too few, so stopping early saves nothing. You have plenty of time and turns:
 - If a page fails to load, redirects or is thin, try another page of the same site (about, programmes, news, partners), a search result for it, or move to the next candidate. A failed fetch is not a reason to end the batch.
 - Work through every angle in the playbook before you settle for fewer: VCs and their perks pages, corporate accelerators and venture builders, co-working spaces with startup programmes, angel networks, foreign trade desks and India corridor programmes, as well as government, universities and chambers.
 - Return fewer than {{COUNT}} only after you have tried at least 3 times as many candidates as you return, and say in `notes` what you tried.

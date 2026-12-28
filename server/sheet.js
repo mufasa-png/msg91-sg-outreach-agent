@@ -1,7 +1,7 @@
 // The Google Sheet is the database. Every read and write goes through viaSocket's Google Sheets actions.
 import { viasocket, vsUser } from './viasocket.js'
 import { getState, update, addAudit } from './store.js'
-import { retryRead, tempStatus, groupBy } from './util.js'
+import { retryRead, tempStatus, groupBy, pacer } from './util.js'
 import { country } from './context.js'
 import { COUNTRIES, countriesOn, countryByKey, countryOf } from './countries.js'
 
@@ -56,7 +56,14 @@ export async function run(slug, action, version, input) {
   return viasocket.runAction(await scriptFor(slug), action, input, { version })
 }
 
-// Google allows a limited number of reads a minute; viaSocket passes that on as status 400 with 429 inside.
+// Google allows 60 reads a minute for the whole app. Writing a row makes viaSocket read the sheet a few times too, so a job
+// that changed many rows quickly ran into that limit. Jobs now wait for room; pages do not wait, but are counted.
+const COST = { read: 1, add: 4, change: 4 }
+const take = process.env.RETRY_SCALE === '0' ? async () => {} : pacer({ budget: 45 })
+const room = (what) => take(COST[what], !!country())
+const quotaHit = (e) => /quota exceeded/i.test(e.message) || Number(e.status) === 429 || Number(e.body?.errorMsg?.status) === 429
+
+// viaSocket passes Google's limit on as status 400 with 429 inside.
 const temporary = (e) => e.name === 'TimeoutError' || e.status === null || tempStatus(Number(e.status)) || tempStatus(Number(e.body?.errorMsg?.status))
 
 // All data rows of a tab as objects keyed by header, each with _rowNumber. An empty tab gives [].
@@ -66,6 +73,7 @@ async function readPlace(place) {
   const key = place.includes(':') ? place.split(':')[0] : ''
   try {
     const script = await sheetsScript()
+    await room('read')
     const r = await retryRead(() => viasocket.runAction(script, 'List_Rows_in_Sheet',
       { spreadSheet_id: spreadsheetId(), sheet_id: tabId(place), column_key: true }, { version: 'v32' }), temporary, [5_000, 20_000, 40_000])
     const list = Array.isArray(r) ? r : r?.data || []
@@ -85,6 +93,7 @@ export async function addRows(tab, rows) {
   return n
 }
 async function addTo(place, rows) {
+  await room('add')
   const r = await viasocket.runAction(await sheetsScript(), 'Add_Multiple_Rows',
     { spreadSheet_Id: spreadsheetId(), sheet_id: tabId(place), use_json_rows: true, rows_json: JSON.stringify(rows) },
     { version: 'v16' })
@@ -101,10 +110,12 @@ export async function updateRow(tab, rowNumber, fields, { raw = true } = {}) {
   if (!Object.keys(clean).length) return
   const [, key, number] = String(rowNumber).match(/^(?:(\w+):)?(\d+)$/)
   const place = key ? `${key}:${tab}` : tab
-  await viasocket.runAction(await sheetsScript(), 'Update_Spreadsheet_Row', {
+  const script = await sheetsScript()
+  await room('change')
+  await retryRead(() => viasocket.runAction(script, 'Update_Spreadsheet_Row', {
     spreadsheet_Id: spreadsheetId(), grid_Id: tabId(place), record: Number(number), column_key: true,
     valueInputOption: raw ? 'RAW' : 'USER_ENTERED', column_selected: Object.keys(clean), column_name: clean
-  }, { version: 'v27' })
+  }, { version: 'v27' }), quotaHit, [20_000, 40_000, 60_000], 150_000)
   // The saved copy gets the same change, so the page shows it at once; the next view still reads the sheet again.
   const saved = cache.get(place)
   version.set(place, ver(place) + 1)

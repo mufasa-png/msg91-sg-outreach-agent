@@ -1,9 +1,13 @@
 // Research batches from GitHub Actions: check them, drop duplicates, give IDs and owners, write them to the sheet.
 import crypto from 'node:crypto'
 import { readRows, addRows } from './sheet.js'
-import { addAudit, getState, OWNERS } from './store.js'
+import { addAudit, getState, update, OWNERS } from './store.js'
 import { LISTS } from './sheet-schema.js'
-import { COUNTRIES, isOn } from './countries.js'
+import { istNow, todayIST } from './util.js'
+import { raiseAlert } from './alerts.js'
+import { COUNTRIES, isOn, leadsPerDay } from './countries.js'
+
+const REPO = 'mufasa-png/msg91-sg-outreach-agent'
 
 // GitHub calls these endpoints with a shared token (RESEARCH_TOKEN), never with the login cookie.
 export function requireResearchToken(req, res, next) {
@@ -20,7 +24,31 @@ const domain = (u) => {
 }
 const isUrl = (u) => /^https?:\/\/\S+\.\S+/i.test(String(u || '').trim())
 const uncertain = (s) => /\[uncertain\]/i.test(String(s || ''))
-const today = () => new Date().toISOString().slice(0, 10)
+const today = todayIST
+
+// Asks GitHub to start today's research, once a day from 06:00 India time, Monday to Wednesday. Needs GITHUB_RUN_TOKEN
+// (a key for this one repository that may start its workflows). Without it GitHub's own, less exact, timer does the job.
+export async function startResearch() {
+  const { hm, dow, date } = istNow()
+  const st = getState()
+  if (!process.env.GITHUB_RUN_TOKEN || !st.settings.researchOn || !isOn(COUNTRIES[0]) || dow < 1 || dow > 3 || hm > '12:00' || st.researchAskedOn === date) return false
+  if ((await knownOrgs()).foundToday) return false
+  update((s) => { s.researchAskedOn = date })
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/research.yml/dispatches`, {
+      method: 'POST', signal: AbortSignal.timeout(20_000),
+      headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${process.env.GITHUB_RUN_TOKEN}`, 'user-agent': 'partner-bot' },
+      body: JSON.stringify({ ref: 'main', inputs: { daily: 'true' } })
+    })
+    if (!r.ok) throw new Error(`GitHub answered ${r.status}`)
+    addAudit('schedule', 'Asked GitHub to start the daily research')
+    return true
+  } catch (e) {
+    addAudit('schedule', `Could not start the research: ${e.message}`)
+    await raiseAlert({ id: `RS-${date}`, type: 'Failure', summary: `The app could not start the research on GitHub (${e.message}). GitHub's own timer will still try.` })
+    return false
+  }
+}
 
 // What research must avoid: every organisation already in the sheet, dropped ones included.
 export async function knownOrgs(c = COUNTRIES[0]) {
@@ -28,7 +56,8 @@ export async function knownOrgs(c = COUNTRIES[0]) {
   return {
     count: rows.length,
     on: getState().settings.researchOn && isOn(c), // Settings, Daily research: a scheduled run stops itself when this is false
-    // How many organisations today's research already added: the 07:00 IST backup start skips itself when this is above 0.
+    want: leadsPerDay(c), // new leads a day for this country; GitHub keeps researching until this many are accepted
+    // How many organisations today's research already added: GitHub's later starts skip themselves when this is above 0.
     foundToday: rows.filter((r) => String(r['Found on'] || '').slice(0, 10) === today()).length,
     orgs: rows.map((r) => ({ id: r['Org ID'], name: r.Organisation, website: r.Website, tier: r['Fit Tier'] }))
   }
@@ -120,7 +149,7 @@ export async function ingestBatch(body, c = COUNTRIES[0]) {
     type: 'Research', startedAt, ok: true, count: real.length,
     error: rejected.length ? `Rejected ${rejected.length}: ` + rejected.map((r) => `${r.organisation} (${r.why.join(', ')})`).join('; ') : ''
   })
-  addAudit('research', `${c.name} batch: ${real.length} new leads, ${accepted.length - real.length} drops, ${rejected.length} rejected`)
+  addAudit('research', `${c.name} batch: ${real.length} new leads, ${accepted.length - real.length} drops, ${rejected.length} rejected (${real.length + master.filter((r) => String(r['Found on'] || '').startsWith(day) && r['Fit Tier'] !== 'Drop').length} of ${leadsPerDay(c)} today)`)
   return result
 }
 

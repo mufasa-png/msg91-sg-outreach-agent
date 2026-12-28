@@ -6,7 +6,7 @@ import { makeDrafts } from './drafts.js'
 import { sendDue, rollUnapproved } from './send.js'
 import { checkReplies } from './replies.js'
 import { checkMeetings } from './meetings.js'
-import { logRun } from './research.js'
+import { logRun, startResearch } from './research.js'
 import { raiseAlert } from './alerts.js'
 import { NotConnected, fresh } from './sheet.js'
 import { getState, addAudit } from './store.js'
@@ -25,6 +25,13 @@ export const JOBS = {
 }
 
 const running = new Set()
+const lastNote = new Map() // job -> the last thing it noted, so the same note is not logged every 15 minutes
+
+// Right after a research batch is saved: contacts, then Mail 1 drafts. What does not fit in one go is done by the 15-minute schedule.
+export async function afterResearch() {
+  if (!getState().settings.autoRun) return []
+  return [await runJob('contacts'), await runJob('mail1')]
+}
 
 // Runs one job: logs it in Runs and the Run log when it did something or failed. A missing connection is a quiet skip.
 export async function runJob(name, who = 'schedule', options) {
@@ -35,7 +42,9 @@ export async function runJob(name, who = 'schedule', options) {
   const startedAt = Date.now()
   try {
     const out = await job.fn(options)
-    if (out.count || out.credits || out.note || who !== 'schedule') {
+    const news = out.note && lastNote.get(name) !== todayIST() + out.note
+    if (out.note) lastNote.set(name, todayIST() + out.note)
+    if (out.count || out.credits || news || who !== 'schedule') {
       addAudit(who, `${job.label}: ${out.summary}${out.note ? ` (${out.note})` : ''}`)
       if (out.count || out.credits) await logRun({ type: job.type, startedAt, ok: true, count: out.count, credits: out.credits ?? '', error: out.note || '' })
     }
@@ -65,14 +74,15 @@ function cronAuth(req, res, next) {
 }
 
 const TASKS = {
-  // every 15 min, 06:00-10:45 Mon-Fri: contacts for new leads, then their Mail 1 drafts
+  // every 15 min, 06:00-17:45 Mon-Fri: start the research, then contacts for new leads and their Mail 1 drafts
   '/tasks/morning': async () => {
     const { hm, dow } = istNow()
+    await startResearch()
     const out = [await runJob('contacts'), await runJob('mail1')]
-    // 08:45 Mon-Wed (after the 07:00 backup start has had time): no research batch today means research did not arrive
+    // 08:45 Mon-Wed: no research batch yet today
     if (getState().settings.researchOn && dow >= 1 && dow <= 3 && hm >= '08:45' && hm < '09:00') {
       const ran = (await fresh('Runs')).some((r) => r.Type === 'Research' && String(r.Started).startsWith(todayIST()))
-      if (!ran) await raiseAlert({ id: `RES-${todayIST()}`, type: 'Failure', summary: 'No research batch arrived by 08:45 (neither the 06:00 run nor the 07:00 backup). Check GitHub Actions or run it by hand.' })
+      if (!ran) await raiseAlert({ id: `RES-${todayIST()}`, type: 'Failure', summary: 'No research batch arrived by 08:45. GitHub may still start it late: its leads then get contacts and drafts as soon as they arrive. Otherwise run it by hand on GitHub.' })
     }
     return out
   },

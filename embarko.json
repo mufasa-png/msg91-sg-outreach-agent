@@ -3,7 +3,7 @@
   "appId": "cmxsmxen938dl13xp2hxh0ed8",
   "schedules": [
     {
-      "cron": "*/15 6-10 * * 1-5",
+      "cron": "*/15 6-17 * * 1-5",
       "path": "/tasks/morning",
       "timezone": "Asia/Kolkata",
       "name": "Contacts and Mail 1 drafts"

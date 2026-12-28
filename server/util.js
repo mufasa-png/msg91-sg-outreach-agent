@@ -77,7 +77,8 @@ export const shortHash = (s) => {
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-// Runs a READ again after a temporary error, waiting a little longer each time. Never use it for sending or writing.
+// Runs a READ again after a temporary error, waiting a little longer each time. Never use it for sending or for adding rows
+// (setting the cells of one row to fixed values is safe to repeat).
 // RETRY_SCALE=0 removes the waits in the test scripts.
 export async function retryRead(fn, temporary, waits, maxMs = 90_000) {
   const startedAt = Date.now()
@@ -86,6 +87,19 @@ export async function retryRead(fn, temporary, waits, maxMs = 90_000) {
       const wait = waits[i] * Number(process.env.RETRY_SCALE ?? 1)
       if (i >= waits.length || !temporary(e) || Date.now() - startedAt + wait > maxMs) throw e
       await sleep(wait)
+    }
+  }
+}
+// Keeps the work of the last minute under a budget: take(cost) waits until there is room.
+// take(cost, true) never waits, but still counts (someone is looking at the page).
+export function pacer({ budget, windowMs = 60_000, now = Date.now, wait = sleep }) {
+  let used = [] // [time, cost]
+  return async (cost, hurry = false) => {
+    for (;;) {
+      const t = now()
+      used = used.filter(([at]) => t - at < windowMs)
+      if (hurry || !used.length || used.reduce((n, [, c]) => n + c, cost) <= budget) { used.push([t, cost]); return }
+      await wait(windowMs - (t - used[0][0]) + 50)
     }
   }
 }

@@ -7,6 +7,7 @@ import { getState, OWNERS } from './store.js'
 import { channelOf } from './gmail.js'
 import { helloSigner } from './hello.js'
 import { todayIST, nextWorkingDay, orgName, firstName, isTrue, istStamp, indexBy, groupBy } from './util.js'
+import { countryOf, windowOver } from './countries.js'
 
 // Only Mail 1 needs a person's approval, and only up to settings.mail1ApprovalUntil (the first live week).
 // Follow-ups, and Mail 1 after that date, are approved by the agent and go out in the next send window.
@@ -71,9 +72,13 @@ export async function makeDrafts({ mode }) {
     if (!step || (mode === 'mail1') !== (step === 1)) continue
     const due = [o['Next mail date'], o['Hold until']].filter(Boolean).sort().pop() || today
     if (due > limit) continue
+    // Leads that came in after today's sending window get their first mail on the next working day.
+    const goes = step === 1 && windowOver(countryOf(o['Org ID'])) ? nextWorkingDay(today, st.holidays) : due < today ? today : due
     const id = `${o['Org ID']}-M${step}`
     if (have.has(id) || !master[o['Org ID']]) continue
     have.add(id)
+    // Not searched yet (it arrived a moment ago): the next run drafts it, no alert needed.
+    if (step === 1 && !contactsOf.has(o['Org ID']) && !/Hunter check/i.test(o['Stage Note'] || '')) continue
     const mail1 = mailById.get(`${o['Org ID']}-M1`)
     const d = buildDraft({ step, outreach: o, master: master[o['Org ID']], contacts: contactsOf.get(o['Org ID']) || [], mail1Subject: o['Mail 1 subject'] || mail1?.Subject })
     if (d.error) { blocked.push(`${o['Org ID']} (${d.error})`); continue }
@@ -83,7 +88,7 @@ export async function makeDrafts({ mode }) {
     const viaHello = step === 1 ? channelOf(st) === 'hello' : !o['Gmail thread ID']
     rows.push({
       'Mail ID': id, 'Org ID': o['Org ID'], Step: `Mail ${step}`, Sender: o.Owner, To: d.to, Cc: d.cc,
-      Subject: d.subject, Body: viaHello ? signBody(d.body, helloSigner()) : d.body, Status: auto ? 'Approved' : 'Draft', 'Due date': due < today ? today : due,
+      Subject: d.subject, Body: viaHello ? signBody(d.body, helloSigner()) : d.body, Status: auto ? 'Approved' : 'Draft', 'Due date': goes,
       ...(auto ? { 'Approved by': 'Agent (auto)', 'Approved at': istStamp() } : {}),
       'Test mode': st.testMode ? 'Yes' : 'No', Error: d.gaps.length ? `Fill before approving: ${d.gaps.join(', ')}` : ''
     })

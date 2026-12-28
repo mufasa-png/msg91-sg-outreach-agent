@@ -182,11 +182,16 @@ async function fail(m, why) {
 }
 
 // After the send window: drafts still not approved move to the next working day.
-export async function rollUnapproved({ countries = countriesOn() } = {}) {
+export async function rollUnapproved({ countries = countriesOn(), deadline = Date.now() + 4 * 60_000 } = {}) {
   const st = getState().settings
   const today = todayIST()
   const next = nextWorkingDay(today, st.holidays)
   const late = (await fresh('Mails')).filter((m) => m.Status === 'Draft' && m['Due date'] <= today && countries.includes(countryOf(m['Org ID'])))
-  for (const m of late) await updateRow('Mails', m._rowNumber, { 'Due date': next })
-  return { count: late.length, summary: `${late.length} unapproved drafts moved to ${next}` }
+  let n = 0
+  for (const m of late) {
+    if (Date.now() > deadline) break // Embarko ends a call after 5 minutes; the next one, 5 minutes later, moves the rest
+    await updateRow('Mails', m._rowNumber, { 'Due date': next })
+    n++
+  }
+  return { count: n, summary: `${n} unapproved drafts moved to ${next}${n < late.length ? `, ${late.length - n} more in the next run` : ''}` }
 }

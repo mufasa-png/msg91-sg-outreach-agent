@@ -42,6 +42,8 @@ export function windowNow(c, at = Date.now()) {
   const [from, to] = c.window.map(mins)
   return now >= from && now <= to ? 'open' : now > to && now <= to + 25 ? 'after' : ''
 }
+// True once today's window has closed: a new mail can only go on the next working day.
+export const windowOver = (c, at = Date.now()) => localMins(c.timeZone, at) > mins(c.window[1])
 // The same window on the clock in India, and the approval cut-off 15 minutes before it.
 export function windowIST(c, at = Date.now()) {
   const ahead = localMins('Asia/Kolkata', at) - localMins(c.timeZone, at)

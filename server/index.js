@@ -7,7 +7,7 @@ import { loginOn, checkPassword, setSession, clearSession, requireLogin } from '
 import { layout, esc, icon, empty } from './views.js'
 import { requireResearchToken, knownOrgs, ingestBatch, logRun } from './research.js'
 import { rows, rows as sheetRows, invalidate, warm } from './sheet.js'
-import { mountTasks } from './jobs.js'
+import { mountTasks, afterResearch } from './jobs.js'
 import { mountPages, jobButtons, whoSelect } from './pages.js'
 import { mountSettings } from './settings.js'
 import { requestContext, country, at, WHO, who, setWho, cameFrom } from './context.js'
@@ -141,6 +141,7 @@ app.post('/api/research/batch', requireResearchToken, express.json({ limit: '1mb
     const result = await ingestBatch(req.body || {}, req.place)
     invalidate()
     res.json(result)
+    if (result.accepted.some((a) => a.tier !== 'Drop')) afterResearch().catch((e) => console.error('after research:', e.message))
   } catch (e) {
     console.error('batch failed:', e.message)
     await logRun({ type: 'Research', startedAt: req.body?.startedAt || Date.now(), ok: false, error: 'App could not save the batch: ' + e.message }).catch(() => {})

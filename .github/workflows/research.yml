@@ -2,12 +2,18 @@ name: Daily lead research
 
 on:
   schedule:
-    - cron: '30 0 * * 1-3'   # 06:00 IST, Monday to Wednesday
-    - cron: '30 1 * * 1-3'   # 07:00 IST backup: GitHub sometimes skips a scheduled run; this one stops itself if today's batch already arrived
+    # GitHub starts timed jobs late, by 6 to 7 hours in December 2026. So it is asked from the evening before (Monday to Wednesday
+    # mornings, India time); scripts/research-start.js waits until 05:45 or stops, and only the first run of the day researches.
+    - cron: '30 16,18,20,22 * * 0-2'   # 22:00, 00:00, 02:00, 04:00 IST
+    - cron: '30 0,2,4 * * 1-3'         # 06:00, 08:00, 10:00 IST
   workflow_dispatch:
     inputs:
+      daily:
+        description: "Started by the app: today's research, once a day"
+        type: boolean
+        default: false
       count:
-        description: 'How many new organisations to find'
+        description: 'By hand: how many new organisations to find'
         default: '20'
       dry_run:
         description: 'Dry run: research only, send nothing to the app'
@@ -27,45 +33,30 @@ env:
 jobs:
   research:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 340
+    env:
+      DAILY: ${{ github.event_name == 'schedule' || inputs.daily == true }}
+      COUNT: ${{ inputs.count }}
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+    # Only the steps that talk to the app get its token, never the research itself.
     steps:
       - uses: actions/checkout@v4
+
+      - name: Wait for 05:45 India time, or stop if it is not a research morning
+        if: github.event_name == 'schedule'
+        run: node scripts/research-start.js
 
       - name: Note the start time
         run: echo "STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
-      - name: Get the organisations already in the sheet
+      - name: "Round 1: count what is still needed"
+        if: env.SKIP != '1' && env.NEED != '0'
         env:
           RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
-        run: |
-          mkdir -p research/out
-          curl -fsS --retry 3 --retry-delay 20 -H "Authorization: Bearer $RESEARCH_TOKEN" "$APP_URL/api/research/known" -o research/known.json
-          echo "Known organisations: $(node -e "console.log(require('./research/known.json').count)")"
+        run: node scripts/research-prompt.js 1
 
-      - name: Stop if daily research is off in the app's Settings
-        if: github.event_name == 'schedule'
-        run: |
-          ON=$(node -e "console.log(require('./research/known.json').on !== false)")
-          if [ "$ON" = "false" ]; then echo "Daily research is off in Settings. Nothing to do."; echo "SKIP=1" >> "$GITHUB_ENV"; fi
-
-      - name: Skip the backup start if today's batch already arrived
-        if: env.SKIP != '1' && github.event_name == 'schedule' && github.event.schedule == '30 1 * * 1-3'
-        run: |
-          FOUND=$(node -e "console.log(require('./research/known.json').foundToday || 0)")
-          if [ "$FOUND" -gt 0 ]; then echo "Today's batch already arrived ($FOUND organisations). Nothing to do."; echo "SKIP=1" >> "$GITHUB_ENV"; else echo "No batch yet today: the backup run does the research."; fi
-
-      - name: Write today's prompt
-        if: env.SKIP != '1'
-        env:
-          COUNT: ${{ inputs.count || '20' }}
-        run: |
-          case "$COUNT" in ''|*[!0-9]*) echo "count must be a number"; exit 1;; esac
-          [ "$COUNT" -ge 1 ] && [ "$COUNT" -le 20 ] || { echo "count must be 1 to 20"; exit 1; }
-          TODAY=$(TZ=Asia/Kolkata date +'%-d %B %Y')
-          sed -e "s/{{COUNT}}/$COUNT/g" -e "s/{{TODAY}}/$TODAY/g" research/PROMPT.md > research/out/prompt.md
-
-      - name: Research with Claude
-        if: env.SKIP != '1'
+      - name: "Round 1: research with Claude"
+        if: env.SKIP != '1' && env.NEED != '0'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -77,20 +68,72 @@ jobs:
             --max-turns 220
             --allowedTools "WebSearch,WebFetch,Read,Write,Glob,Grep"
 
-      - name: Check the batch and send it to the app
-        if: env.SKIP != '1'
+      - name: "Round 1: check the batch and send it to the app"
+        if: env.SKIP != '1' && env.NEED != '0'
         env:
           RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
-          DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: node scripts/research-post.js
 
-      - name: Keep the batch for 90 days
+      - name: "Round 2: count what is still needed"
+        if: env.SKIP != '1' && env.NEED != '0'
+        env:
+          RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
+        run: node scripts/research-prompt.js 2
+
+      - name: "Round 2: research with Claude"
+        if: env.SKIP != '1' && env.NEED != '0'
+        continue-on-error: true # the leads of the earlier rounds are already saved
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            Read research/out/prompt.md and do exactly what it says.
+          claude_args: >-
+            --model claude-sonnet-5-5
+            --max-turns 220
+            --allowedTools "WebSearch,WebFetch,Read,Write,Glob,Grep"
+
+      - name: "Round 2: check the batch and send it to the app"
+        if: env.SKIP != '1' && env.NEED != '0'
+        env:
+          RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
+        run: node scripts/research-post.js
+
+      - name: "Round 3: count what is still needed"
+        if: env.SKIP != '1' && env.NEED != '0'
+        env:
+          RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
+        run: node scripts/research-prompt.js 3
+
+      - name: "Round 3: research with Claude"
+        if: env.SKIP != '1' && env.NEED != '0'
+        continue-on-error: true # the leads of the earlier rounds are already saved
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            Read research/out/prompt.md and do exactly what it says.
+          claude_args: >-
+            --model claude-sonnet-5-5
+            --max-turns 220
+            --allowedTools "WebSearch,WebFetch,Read,Write,Glob,Grep"
+
+      - name: "Round 3: check the batch and send it to the app"
+        if: env.SKIP != '1' && env.NEED != '0'
+        env:
+          RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
+        run: node scripts/research-post.js
+
+      - name: Keep the batches for 90 days
         if: always() && env.SKIP != '1'
         uses: actions/upload-artifact@v4
         with:
           name: research-${{ github.run_id }}
           path: |
-            research/out/batch.json
+            research/out/batch-*.json
+            research/out/progress.json
             research/known.json
           if-no-files-found: ignore
           retention-days: 90
