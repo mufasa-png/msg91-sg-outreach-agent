@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "node --env-file=.env server/index.js"
+    "dev": "node --env-file=.env server/index.js",
+    "pages": "node --env-file=.env scripts/pagetest.js keep"
   },
   "engines": {
     "node": ">=20"

@@ -67,7 +67,7 @@ export async function startSignIn(redirectUri) {
   const m = await meta()
   const r = await fetch(m.registration_endpoint, {
     method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000), redirect: 'error',
-    body: JSON.stringify({ client_name: 'MSG91 Singapore Outreach', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' })
+    body: JSON.stringify({ client_name: 'MSG91 Partner Bot', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' })
   })
   const client = await r.json().catch(() => ({}))
   if (!r.ok || !client.client_id) throw new Error(`Hello did not accept this app (${r.status}${client.error ? ', ' + client.error : ''})`)

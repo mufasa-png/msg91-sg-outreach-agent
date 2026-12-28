@@ -1,6 +1,8 @@
-// One shared login. The password hash and the session secret come from env vars only.
+// The shared login, used only when LOGIN=on is set in the server's env vars. The password hash and the session secret
+// come from env vars only.
 import crypto from 'node:crypto'
 
+export const loginOn = () => process.env.LOGIN === 'on'
 const COOKIE = 'sg_session'
 const MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7
 
@@ -48,7 +50,7 @@ export function clearSession(res) {
 }
 
 export function requireLogin(req, res, next) {
-  if (verify(req.cookies?.[COOKIE])) return next()
+  if (!loginOn() || verify(req.cookies?.[COOKIE])) return next()
   if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Please log in.' })
   res.redirect('/login')
 }

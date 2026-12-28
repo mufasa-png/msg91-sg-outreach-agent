@@ -3,12 +3,16 @@ import express from 'express'
 import cookieParser from 'cookie-parser'
 import { vsUser } from './viasocket.js'
 import { getState, update, addAudit, OWNERS } from './store.js'
-import { checkPassword, setSession, clearSession, requireLogin } from './auth.js'
+import { loginOn, checkPassword, setSession, clearSession, requireLogin } from './auth.js'
 import { layout, esc, icon, empty } from './views.js'
 import { requireResearchToken, knownOrgs, ingestBatch, logRun } from './research.js'
 import { rows, rows as sheetRows, invalidate } from './sheet.js'
 import { mountTasks } from './jobs.js'
 import { mountPages, jobButtons, whoSelect } from './pages.js'
+import { mountSettings } from './settings.js'
+import { requestContext, country, at, WHO, who, setWho, cameFrom } from './context.js'
+import { APP_NAME, COUNTRIES, shareLeads } from './countries.js'
+import { creature } from './creatures.js'
 import { creditsUsed } from './contacts.js'
 import { approvalOn } from './drafts.js'
 import { channelOf, gmailAddress } from './gmail.js'
@@ -17,7 +21,7 @@ import { startSignIn, finishSignIn, helloStatus, helloAccount, helloInboxes, ren
 import { setupHello, INBOX } from './hello.js'
 import { todayIST } from './util.js'
 
-const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'APP_PASSWORD_HASH', 'SESSION_SECRET']
+const REQUIRED_ENV = ['VIASOCKET_ORG_ID', 'VIASOCKET_PROJECT_ID', 'VIASOCKET_EMBED_SECRET', 'SESSION_SECRET', ...(loginOn() ? ['APP_PASSWORD_HASH'] : [])]
 const missing = REQUIRED_ENV.filter((k) => !process.env[k])
 if (missing.length) {
   console.error('Missing env vars:', missing.join(', '))
@@ -29,7 +33,7 @@ export const APPS = [
   {
     slug: 'google-sheets',
     label: 'Google Sheets',
-    purpose: 'The database: the Singapore partner pipeline sheet.',
+    purpose: 'The database: every country\'s leads, contacts and mails.',
     logo: 'https://stuff.thingsofbrand.com/google.com/images/img4_googlesheet.png',
     actions: ['rowlpijbo5k1', 'rowfudy5tu2q', 'row1qvdf0nuc', 'rowpt94c8qh3', 'rowpqyy2f4mq']
   },
@@ -58,7 +62,7 @@ export const APPS = [
   {
     slug: 'calendly',
     label: 'Calendly',
-    purpose: 'Read Discovery Call bookings (tiger@msg91.com) and match them to Singapore leads. Read only.',
+    purpose: 'Read Discovery Call bookings (tiger@msg91.com) and match them to our leads. Read only.',
     logo: 'https://stuff.thingsofbrand.com/calendly.com/images/img666fed0cf4_calendly.jpg',
     actions: ['row3kmyo0lk0', 'rowb9cqnl2a5']
   }
@@ -88,16 +92,23 @@ app.use(express.urlencoded({ extended: false }))
 app.use(express.json())
 app.use(cookieParser())
 
-// ---------- login ----------
+app.use(requestContext)
+// Search engines must not list this app: its pages show people's work emails.
+app.use((req, res, next) => { res.set('X-Robots-Tag', 'noindex, nofollow'); next() })
+app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /\n'))
+
+// ---------- login (only with LOGIN=on) ----------
+app.all(['/login', '/logout'], (req, res, next) => (loginOn() ? next() : res.redirect(303, '/')))
 app.get('/login', (req, res) => {
   res.send(
     layout('Log in', `
       <form method="post" action="/login" class="card login">
         <img src="/static/msg91.svg" alt="MSG91">
-        <h1>Singapore Outreach</h1>
+        <h1>${APP_NAME}</h1>
         <p class="muted">Startup Program partner pipeline</p>
         ${req.query.e ? '<p class="error">Wrong password.</p>' : ''}
         <label>Password <input type="password" name="password" autofocus required></label>
+        <label>Your name <select name="who" required><option value="">Choose…</option>${WHO.map((n) => `<option ${n === who() ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <button type="submit" style="width:100%;justify-content:center">Log in</button>
       </form>`, { nav: false })
   )
@@ -106,6 +117,7 @@ app.get('/login', (req, res) => {
 app.post('/login', (req, res) => {
   if (!checkPassword(req.body.password || '')) return res.redirect('/login?e=1')
   setSession(res)
+  setWho(res, req.body.who)
   res.redirect('/')
 })
 
@@ -148,11 +160,41 @@ async function leadRows() {
 mountTasks(app)
 
 app.use(requireLogin)
+// The local preview (scripts/pagetest.js) shows real data, so there only the name and its own copy of the settings can be changed.
+if (process.env.PREVIEW_ONLY) {
+  app.use((req, res, next) => (req.method === 'GET' || req.path === '/me' || req.path.startsWith('/settings/') ? next() : res.status(403).send('This is a preview: nothing is changed in the sheet and no mail is sent.')))
+}
+
+// Who is using this browser: shown at the bottom of the menu, and written next to every change.
+app.post('/me', (req, res) => { setWho(res, req.body.who); res.redirect(cameFrom(req)) })
+
+// ---------- home: one card per country, no numbers (so it never reads the sheet) ----------
+app.get('/', (req, res, next) => {
+  if (country()) return next()
+  const card = (c) => `<a class="bot-card" href="/${c.key}">
+    ${creature(c)}
+    <h2>${esc(c.bot)}</h2>
+    ${c.ready ? '<span class="pill on">On</span>' : '<span class="pill warn">Being set up</span>'}</a>`
+  res.send(layout('Home', `<div class="bots"><h1>${who() ? `Hi ${esc(who())}, choose` : 'Choose'} a bot</h1><p class="muted">Each one finds MSG91 Startup Program partners in its own country.</p><div class="bot-row">${COUNTRIES.map(card).join('')}</div></div>`, { head: false }))
+})
+
+const modeBanners = (st) => `
+  ${st.testMode ? `<div class="banner test">${icon('flask')}<span><b>Test mode is on.</b> Every mail goes to the owners' own test inboxes, never to real contacts.</span><a href="/settings">Settings</a></div>` : ''}
+  ${st.pauseAllSending ? `<div class="banner paused">${icon('pause')}<span><b>All sending is paused.</b></span><a href="/settings">Resume</a></div>` : ''}`
+
+// A country that is not ready yet has no data: none of its pages may show or change another country's.
+app.use((req, res, next) => {
+  const c = country()
+  if (!c || c.ready) return next()
+  if (req.method !== 'GET') return res.status(400).send(`${c.bot} is still being set up.`)
+  res.send(layout(c.bot, `<div class="card empty">${creature(c)}<h2>${esc(c.bot)} is being set up</h2><p class="muted">Its leads, approvals, meetings and alerts will open here.</p><p><a class="btn ghost" href="/">Back to all bots</a></p></div>`, { head: false }))
+})
 mountPages(app)
 
-// ---------- pages ----------
+// ---------- country dashboard ----------
 app.get('/', async (req, res) => {
   const s = getState()
+  const c = country()
   let leads = []
   let mails = []
   let alerts = []
@@ -172,19 +214,18 @@ app.get('/', async (req, res) => {
   const viaGmail = channelOf(s.settings) === 'gmail'
   const pickedAgents = OWNERS.filter((o) => p.assignees[o.key]).length
   const sched = [
-    ['06:00', 'Research finds today\'s Singapore organisations (Mon to Wed)' + (s.settings.researchOn ? '' : ' · on hold')],
+    ['06:00', `Research finds ${shareLeads(s.settings.researchPerDay)[c.key]} new organisations (Mon to Wed)` + (s.settings.researchOn ? '' : ' · off')],
     ['06:45', 'Contacts found in Apollo'],
     ['07:15', approvalOn(s.settings) ? `Mail 1 drafts ready for approval (until ${s.settings.mail1ApprovalUntil})` : 'Mail 1 drafts made and approved automatically'],
     ...(approvalOn(s.settings) ? [['11:15', 'Mail 1 approval cut-off (first live week only)']] : []),
-    ['11:30', 'Mails go out (14:00 to 16:00 Singapore time)'],
+    ['11:30', `Mails go out (${c.sendLocal} ${c.clock})`],
     ['16:00', 'Tomorrow\'s follow-ups made; they send automatically'],
     ['18:30', 'Daily summary']
   ]
   const avatars = ['', 'a2', 'a3']
   res.send(
     layout('Dashboard', `
-      ${s.settings.testMode ? `<div class="banner test">${icon('flask')}<span><b>Test mode is on.</b> Every mail goes to the owners' own test inboxes, never to real contacts.</span><a href="/settings">Settings</a></div>` : ''}
-      ${s.settings.pauseAllSending ? `<div class="banner paused">${icon('pause')}<span><b>All sending is paused.</b></span><a href="/settings">Resume</a></div>` : ''}
+      ${modeBanners(s.settings)}
       <div class="grid g5">
         ${stat('leads', real.length, 'Organisations found')}
         ${stat('approvals', mails.filter((m) => m.Status === 'Draft').length, 'Waiting for approval')}
@@ -204,7 +245,7 @@ app.get('/', async (req, res) => {
             ${check(!!p.inboxId && pickedAgents === OWNERS.length, 'Inbox and owners\' Hello agents picked', `${pickedAgents}/${OWNERS.length}`)}`}
             ${check(!!s.connections.apollo, 'Apollo connected', s.connections.apollo ? '' : 'Waiting for your manager', true)}
             ${check(!!s.connections.calendly, 'Calendly connected (tiger@msg91.com)', s.connections.calendly ? '' : 'For meetings booked', true)}
-            ${check(s.settings.researchOn, 'Daily research', s.settings.researchOn ? 'On' : 'On hold', true)}
+            ${check(s.settings.researchOn, 'Daily research', s.settings.researchOn ? 'On' : 'Off: turn on in Settings', true)}
             ${check(s.settings.autoRun, 'Automatic runs', s.settings.autoRun ? 'On' : 'Off: turn on in Settings', true)}
           </ul>
         </div>
@@ -229,7 +270,7 @@ app.get('/', async (req, res) => {
         <div class="grid g3">
           ${OWNERS.map((o, i) => `<div class="owner"><span class="avatar ${avatars[i]}">${esc(o.short[0])}</span><div><b>${esc(o.name)}</b><div class="muted small">${real.filter((r) => r.Owner === o.short).length} organisations</div></div></div>`).join('')}
         </div>
-      </div>`, { subtitle: 'MSG91 Startup Program partner outreach in Singapore' })
+      </div>`, { subtitle: `MSG91 Startup Program partner outreach in ${c.name}` })
   )
 })
 
@@ -242,7 +283,7 @@ function ownAddress(req) {
   return process.env.PUBLIC_URL || 'https://msg91-sg-outreach.embarko.app'
 }
 const helloCookie = (req) => ({ httpOnly: true, sameSite: 'lax', secure: ownAddress(req).startsWith('https'), path: HELLO_BACK })
-const helloBack = (res, note) => res.redirect('/connections?hello=' + encodeURIComponent(note) + '#hello')
+const helloBack = (res, note) => res.redirect('/settings/connections?hello=' + encodeURIComponent(note) + '#hello')
 
 app.post('/connections/hello/start', async (req, res) => {
   try {
@@ -310,7 +351,7 @@ async function helloCard(note) {
     </div></div>`
 }
 
-app.get('/connections', async (req, res) => {
+async function connectionsBody(req) {
   const s = getState()
   if (s.connections.gmail && !s.picks.gmail.email) s.picks.gmail.email = await gmailAddress().catch((e) => { console.error('gmail address:', e.message); return null })
   let live = []
@@ -335,7 +376,7 @@ app.get('/connections', async (req, res) => {
       console.error('adopt failed for', a.slug, e.message)
     }
   }
-  const rows = APPS.map((a) => {
+  const card = (a) => {
     const saved = s.connections[a.slug]
     const liveConn = saved && live.find((c) => String(c.id) === String(saved.authId))
     const expired = liveConn?.isExpired
@@ -346,23 +387,23 @@ app.get('/connections', async (req, res) => {
     return `
       <div class="card app-card">
         <div class="card-head"><div class="app-title"><img class="app-logo" src="${a.logo}" alt=""><div><h2>${esc(a.label)}</h2><div class="muted small">${esc(a.purpose)}</div></div></div>${status}</div>
-        ${!saved || !liveConn || expired ? `<div class="form-row"><button data-connect="${a.slug}">${icon('connections')}${saved ? 'Reconnect' : 'Connect'} ${esc(a.label)}</button></div>` : ''}
+        ${(!saved || !liveConn || expired) && !loginOn() ? '<p class="muted small">To connect this app, the login has to be turned on first (LOGIN=on on the server).</p>' : ''}
+        ${(!saved || !liveConn || expired) && loginOn() ? `<div class="form-row"><button data-connect="${a.slug}">${icon('connections')}${saved ? 'Reconnect' : 'Connect'} ${esc(a.label)}</button></div>` : ''}
         ${a.slug === 'gmail' && saved ? `<p>Account: <b>${esc(s.picks.gmail.email || 'not read yet')}</b></p>` : ''}
-        ${a.slug === 'msg91' && saved ? msg91Picks(s) : ''}
+        ${a.slug === 'msg91' && saved && loginOn() ? msg91Picks(s) : ''}
         ${a.slug === 'google-sheets' && saved ? sheetPick() : ''}
       </div>`
-  }).join('')
-  res.send(
-    layout('Connections', `
+  }
+  const old = APPS.find((a) => a.slug === 'msg91')
+  return `
+      <p class="muted">Apps sign in through viaSocket, or on the Hello sign-in page. This app never sees your passwords.</p>
       ${await helloCard(String(req.query.hello || '').slice(0, 200))}
-      ${rows}
-      <div class="card app-card"><div class="card-head"><div class="app-title"><img class="app-logo" src="https://stuff.thingsofbrand.com/github.com/images/img65d45fd9b8_github.jpg" alt=""><div><h2>GitHub</h2><div class="muted small">Daily lead research runs here, in the private repo, even when laptops are off.</div></div></div><span class="pill on">Repo and token set</span></div></div>`
-      + `
+      ${APPS.filter((a) => a !== old).map(card).join('')}
+      <div class="card app-card"><div class="card-head"><div class="app-title"><img class="app-logo" src="https://stuff.thingsofbrand.com/github.com/images/img65d45fd9b8_github.jpg" alt=""><div><h2>GitHub</h2><div class="muted small">Runs the daily lead research, even when laptops are off.</div></div></div><span class="pill on">Repo and token set</span></div></div>
+      <details class="advanced"><summary>Advanced: the older Hello route</summary><p class="muted small">Not needed while the direct sign-in above is connected. Kept as a spare.</p>${card(old)}</details>
       <p id="msg" class="error"></p>
-      <script src="https://flow.viasocket.com/connect.js"></script>
-      <script type="module" src="/static/connections.js"></script>`, { subtitle: 'Apps sign in through viaSocket, or on the Hello sign-in page. This app never sees your passwords.' })
-  )
-})
+      ${loginOn() ? '<script src="https://flow.viasocket.com/connect.js"></script><script type="module" src="/static/connections.js"></script>' : ''}`
+}
 
 function msg91Picks(s) {
   const p = s.picks.msg91
@@ -381,146 +422,11 @@ function sheetPick() {
   const id = process.env.SPREADSHEET_ID
   return `<h3>The database</h3>
     <p>${id
-      ? `<a href="https://docs.google.com/spreadsheets/d/${esc(id)}" target="_blank" rel="noopener">MSG91 Singapore Partner Pipeline</a>`
+      ? `<a href="https://docs.google.com/spreadsheets/d/${esc(id)}" target="_blank" rel="noopener">Open the partner pipeline sheet</a>`
       : '<b>No sheet set yet.</b>'}</p>`
 }
 
-app.get('/settings', (req, res) => {
-  const st = getState().settings
-  const inboxes = OWNERS.map((o) => `<tr><td>${esc(o.short)}</td><td>${esc(st.testInboxes[o.key])}</td></tr>`).join('')
-  res.send(
-    layout('Settings', `
-      <div class="grid g2"><div class="card">
-        <h2>Test mode</h2>
-        <p>Test mode is <b>${st.testMode ? 'ON' : 'OFF'}</b>. ${st.testMode ? 'Every mail goes to the owner\'s test inbox, with no Cc.' : 'Mails go to real contacts.'}</p>
-        <form method="post" action="/settings/test-mode">
-          ${st.testMode
-            ? `<p class="muted">Turning it off sends real mail. Type <code>TURN OFF TEST MODE</code> and your name.</p>
-               <div class="form-row"><input name="confirm" placeholder="TURN OFF TEST MODE"> ${whoSelect()}
-               <button class="danger" name="to" value="off">Turn test mode off</button></div>`
-            : `<div class="form-row">${whoSelect()}<button name="to" value="on">Turn test mode on</button></div>`}
-        </form>
-        <h3>Test inboxes</h3><table class="kv">${inboxes}</table>
-      </div>
-      <div class="card">
-        <h2>Sending</h2>
-        <form method="post" action="/settings/pause">
-          <p>All sending is <b>${st.pauseAllSending ? 'PAUSED' : 'running'}</b>.</p>
-          <div class="form-row">${whoSelect()}
-          <button class="${st.pauseAllSending ? '' : 'danger'}" name="to" value="${st.pauseAllSending ? 'resume' : 'pause'}">
-            ${st.pauseAllSending ? 'Resume sending' : 'Pause all sending'}</button></div>
-        </form>
-      </div></div>
-      <div class="card" style="margin-top:18px">
-        <h2>Send from</h2>
-        <p>New leads get Mail 1 from <b>${channelOf(st) === 'gmail' ? 'Gmail' : 'MSG91 Hello'}</b>. Follow-ups always stay in the same thread, on the channel their Mail 1 used.</p>
-        <form method="post" action="/settings/channel">
-          <label>Send new mails from <select name="mailChannel"><option value="gmail" ${channelOf(st) === 'gmail' ? 'selected' : ''}>Gmail</option><option value="hello" ${channelOf(st) === 'hello' ? 'selected' : ''}>MSG91 Hello</option></select></label>
-          <label>Gmail signature: name <input name="gmailSignName" maxlength="80" value="${esc(st.gmailSignName)}" placeholder="Set after Gmail is connected"></label>
-          <label>Gmail signature: title <input name="gmailSignTitle" maxlength="120" value="${esc(st.gmailSignTitle)}" placeholder="Partnerships, MSG91"></label>
-          <p class="muted small">The app adds this signature when it sends from Gmail. Test mails work without it; real mails wait until the name is set.</p>
-          <div class="form-row">${whoSelect()}<button>Save</button></div>
-        </form></div>
-      <div class="grid g2" style="margin-top:18px"><div class="card">
-        <h2>Automatic runs</h2>
-        <p>Automatic runs are <b>${st.autoRun ? 'ON' : 'OFF'}</b>. ${st.autoRun ? 'The schedule below runs by itself.' : 'Nothing runs by itself; use the buttons on the Run log page.'}</p>
-        <p class="muted small">When on: contacts and Mail 1 drafts every 15 min 06:00 to 10:45, sending 11:30 to 13:30, follow-up drafts at 16:00 (Mon to Fri), replies and meetings every 15 min. Follow-ups send automatically; Mail 1 needs approval until ${esc(st.mail1ApprovalUntil || 'never')}, then sends automatically too.</p>
-        <form method="post" action="/settings/auto"><div class="form-row">${whoSelect()}
-          <button class="${st.autoRun ? 'danger' : ''}" name="to" value="${st.autoRun ? 'off' : 'on'}">${st.autoRun ? 'Turn automatic runs off' : 'Turn automatic runs on'}</button></div></form>
-        <form method="post" action="/settings/research"><p class="muted small">Daily research: <b>${st.researchOn ? 'on' : 'on hold'}</b>. It runs on GitHub at 06:00 IST, Monday to Wednesday, with a backup start at 07:00 if the 06:00 run was skipped. This switch only tells the app to expect it (and to raise an alert at 08:45 if no batch came); the GitHub schedule itself is changed in the repository.</p>
-          <div class="form-row">${whoSelect()}<button class="ghost" name="to" value="${st.researchOn ? 'off' : 'on'}">${st.researchOn ? 'Mark research on hold' : 'Mark research on'}</button></div></form>
-      </div>
-      <div class="card"><h2>Limits</h2>
-        <form method="post" action="/settings/limits">
-          <label>Follow-up gap (days) <input type="number" name="followUpGapDays" min="1" max="10" value="${st.followUpGapDays}"></label>
-          <label>Daily send cap, Gmail <input type="number" name="gmailDailySendCap" min="1" max="100" value="${st.gmailDailySendCap}"></label>
-          <label>Daily send cap, Hello <input type="number" name="dailySendCap" min="1" max="100" value="${st.dailySendCap}"></label>
-          <label>Apollo credits a day <input type="number" name="apolloCreditsPerDay" min="0" max="200" value="${st.apolloCreditsPerDay}"></label>
-          <label>Apollo credits a week <input type="number" name="apolloCreditsPerWeek" min="0" max="500" value="${st.apolloCreditsPerWeek}"></label>
-          <label>Mail 1 needs approval until <input type="date" name="mail1ApprovalUntil" value="${esc(st.mail1ApprovalUntil || '')}"></label>
-          <label>Mail format <select name="mailFormat"><option value="html" ${st.mailFormat === 'html' ? 'selected' : ''}>HTML (links clickable)</option><option value="text" ${st.mailFormat === 'text' ? 'selected' : ''}>Plain text</option></select></label>
-          <div class="form-row">${whoSelect()}<button>Save limits</button></div>
-        </form></div></div>
-      <div class="card" style="margin-top:18px">
-        <h2>Schedule and limits</h2>
-        <table class="kv">
-          <tr><td>Research</td><td>${st.researchPerDay} orgs a day, ${st.researchDays.join(', ')}</td></tr>
-          <tr><td>First mails</td><td>Same day as research (${st.firstMailDays.join(', ')})</td></tr>
-          <tr><td>Follow-ups</td><td>Every ${st.followUpGapDays}nd day; Sat/Sun move to Mon</td></tr>
-          <tr><td>Approval</td><td>${approvalOn(st) ? `Mail 1 only, until ${esc(st.mail1ApprovalUntil)} (cut-off ${st.approvalCutoffIST} IST)` : 'None: all mails send automatically'}. Follow-ups always send automatically.</td></tr>
-          <tr><td>Send window</td><td>${st.sendWindowSGT} SGT</td></tr>
-          <tr><td>Daily send cap</td><td>${channelOf(st) === 'gmail' ? st.gmailDailySendCap : st.dailySendCap}</td></tr>
-          <tr><td>Apollo credits</td><td>${st.apolloCreditsPerDay} a day, ${st.apolloCreditsPerWeek} a week</td></tr>
-        </table>
-      </div>`, { subtitle: 'Test mode, sending and the daily schedule' })
-  )
-})
-
-app.post('/settings/auto', (req, res) => {
-  const { to, who } = req.body
-  if (!who) return res.status(400).send('Pick your name.')
-  update((s) => { s.settings.autoRun = to === 'on' })
-  addAudit(who, `Automatic runs ${to === 'on' ? 'ON' : 'OFF'}`)
-  res.redirect('/settings')
-})
-
-app.post('/settings/research', (req, res) => {
-  const { to, who } = req.body
-  if (!who) return res.status(400).send('Pick your name.')
-  update((s) => { s.settings.researchOn = to === 'on' })
-  addAudit(who, `Daily research marked ${to === 'on' ? 'ON' : 'on hold'}`)
-  res.redirect('/settings')
-})
-
-app.post('/settings/channel', (req, res) => {
-  const { who, mailChannel } = req.body
-  if (!who) return res.status(400).send('Pick your name.')
-  if (!['gmail', 'hello'].includes(mailChannel)) return res.status(400).send('Pick Gmail or MSG91 Hello.')
-  const line = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n)
-  const next = { mailChannel, gmailSignName: line(req.body.gmailSignName, 80), gmailSignTitle: line(req.body.gmailSignTitle, 120) }
-  update((s) => Object.assign(s.settings, next))
-  addAudit(who, `Send from ${mailChannel === 'gmail' ? 'Gmail' : 'MSG91 Hello'}; signature: ${next.gmailSignName || 'not set'}`)
-  res.redirect('/settings')
-})
-
-app.post('/settings/limits', (req, res) => {
-  const { who } = req.body
-  if (!who) return res.status(400).send('Pick your name.')
-  const num = (k, lo, hi) => { const n = Math.round(Number(req.body[k])); return Number.isFinite(n) && n >= lo && n <= hi ? n : null }
-  const next = {
-    followUpGapDays: num('followUpGapDays', 1, 10), dailySendCap: num('dailySendCap', 1, 100), gmailDailySendCap: num('gmailDailySendCap', 1, 100),
-    apolloCreditsPerDay: num('apolloCreditsPerDay', 0, 200), apolloCreditsPerWeek: num('apolloCreditsPerWeek', 0, 500),
-    mailFormat: ['html', 'text'].includes(req.body.mailFormat) ? req.body.mailFormat : null,
-    mail1ApprovalUntil: /^\d{4}-\d{2}-\d{2}$/.test(req.body.mail1ApprovalUntil || '') ? req.body.mail1ApprovalUntil : (req.body.mail1ApprovalUntil === '' ? '' : null)
-  }
-  if (Object.values(next).includes(null)) return res.status(400).send('A value is out of range.')
-  update((s) => Object.assign(s.settings, next))
-  addAudit(who, 'Limits: ' + Object.entries(next).map(([k, v]) => `${k}=${v}`).join(', '))
-  res.redirect('/settings')
-})
-
-app.post('/settings/test-mode', (req, res) => {
-  const { to, confirm, who } = req.body
-  if (!who) return res.status(400).send('Pick your name.')
-  if (to === 'off') {
-    if (confirm !== 'TURN OFF TEST MODE') return res.status(400).send('Type TURN OFF TEST MODE exactly to turn it off.')
-    update((s) => { s.settings.testMode = false })
-    addAudit(who, 'Test mode OFF')
-  } else {
-    update((s) => { s.settings.testMode = true })
-    addAudit(who, 'Test mode ON')
-  }
-  res.redirect('/settings')
-})
-
-app.post('/settings/pause', (req, res) => {
-  const { to, who } = req.body
-  if (!who) return res.status(400).send('Pick your name.')
-  update((s) => { s.settings.pauseAllSending = to === 'pause' })
-  addAudit(who, to === 'pause' ? 'Paused all sending' : 'Resumed sending')
-  res.redirect('/settings')
-})
-
+mountSettings(app, { connectionsBody })
 
 app.get('/leads', async (req, res) => {
   let rows = []
@@ -531,7 +437,7 @@ app.get('/leads', async (req, res) => {
   const body = err
     ? `<div class="banner paused">${icon('alerts')}<span>Could not read the sheet: ${esc(err)}</span></div>`
     : !rows.length
-      ? empty('leads', 'No organisations yet', 'Research runs at 06:00 India time, Monday to Wednesday, and adds 20 organisations a day. They appear here and in the Partner Master tab.')
+      ? empty('leads', 'No organisations yet', `Research runs at 06:00 India time, Monday to Wednesday, and adds ${shareLeads(getState().settings.researchPerDay)[country().key]} organisations a day. They appear here and in the Partner Master tab.`)
       : `<div class="card"><table>
           <tr><th>ID</th><th>Organisation</th><th>Type</th><th>Tier</th><th>Owner</th><th>Stage</th><th>Next mail</th><th>Found</th></tr>
           ${rows.slice().reverse().map((r) => `<tr>
@@ -544,7 +450,7 @@ app.get('/leads', async (req, res) => {
                 <p>${String(r.Source || '').split(';').map((u) => u.trim()).filter((u) => /^https?:/.test(u)).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, '').slice(0, 60))}</a>`).join('<br>')}</p>
               </details></td>
             <td>${esc(r.Type)}</td><td>${tierPill(r['Fit Tier'])}</td><td>${esc(r.Owner || '–')}</td>
-            <td>${r.outreach ? esc(r.outreach['Org Stage']) + (r.outreach['Stage Note'] ? `<div class="muted small">${esc(r.outreach['Stage Note'])}</div>` : '') + (paused.has(r['Org ID']) ? '<div class="small"><a href="/alerts">Paused: possible reply to confirm</a></div>' : '') + (r.outreach['Org Stage'] === 'In outreach' ? `<details class="small"><summary>Mark as replied</summary><form method="post" action="/leads/replied"><input type="hidden" name="orgId" value="${esc(r['Org ID'])}"><p class="muted small">Stops all follow-ups to this lead.</p><div class="form-row">${whoSelect()}<button class="ghost">Mark as replied</button></div></form></details>` : '') : '<span class="muted">Dropped</span>'}</td>
+            <td>${r.outreach ? esc(r.outreach['Org Stage']) + (r.outreach['Stage Note'] ? `<div class="muted small">${esc(r.outreach['Stage Note'])}</div>` : '') + (paused.has(r['Org ID']) ? `<div class="small"><a href="${at('/alerts')}">Paused: possible reply to confirm</a></div>` : '') + (r.outreach['Org Stage'] === 'In outreach' ? `<details class="small"><summary>Mark as replied</summary><form method="post" action="${at('/leads/replied')}"><input type="hidden" name="orgId" value="${esc(r['Org ID'])}"><p class="muted small">Stops all follow-ups to this lead.</p><div class="form-row">${whoSelect()}<button class="ghost">Mark as replied</button></div></form></details>` : '') : '<span class="muted">Dropped</span>'}</td>
             <td class="small">${r.outreach && r.outreach['Next mail'] && r.outreach['Next mail'] !== 'None' ? esc(r.outreach['Next mail'] + ' · ' + (r.outreach['Next mail date'] || '')) : '–'}</td>
             <td class="muted small">${esc(r['Found on'])}</td></tr>`).join('')}
         </table></div>`
@@ -560,6 +466,8 @@ app.get('/runlog', (req, res) => {
 })
 
 // ---------- viaSocket API ----------
+// These hand the browser a viaSocket key for the connected accounts, so they never work while the app is open to everyone.
+app.use(['/api/viasocket', '/api/options', '/api/picks'], (req, res, next) => (loginOn() ? next() : res.status(403).json({ error: 'Turn the login on to connect apps.' })))
 app.get('/api/viasocket/token', async (req, res) => {
   try {
     const user = vsUser()
@@ -632,4 +540,4 @@ app.post('/api/picks', (req, res) => {
 
 
 const PORT = Number(process.env.PORT || 3300)
-app.listen(PORT, '0.0.0.0', () => console.log(`MSG91 SG outreach app on http://localhost:${PORT}`))
+app.listen(PORT, '0.0.0.0', () => console.log(`${APP_NAME} on http://localhost:${PORT}`))

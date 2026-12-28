@@ -1,4 +1,8 @@
 import { getState } from './store.js'
+import { APP_NAME } from './countries.js'
+import { country, who, at, WHO } from './context.js'
+import { loginOn } from './auth.js'
+import { creature } from './creatures.js'
 
 export const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -22,60 +26,59 @@ const P = {
   users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8"/><path d="M22 21a7 7 0 0 0-4-6.3"/>',
   pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
   flask: '<path d="M9 3h6M10 3v6L4.5 18.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3"/>',
+  home: '<path d="m3 11 9-8 9 8"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
   external: '<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>'
 }
 export const icon = (name, cls = '') =>
   `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`
 
-const NAV = [
-  ['Pipeline', [
-    ['/', 'Dashboard', 'dashboard'],
-    ['/leads', 'Leads', 'leads'],
-    ['/approvals', 'Approvals', 'approvals'],
-    ['/meetings', 'Meetings', 'calendar'],
-    ['/alerts', 'Alerts', 'alerts']
-  ]],
-  ['Setup', [
-    ['/connections', 'Connections', 'connections'],
-    ['/settings', 'Settings', 'settings'],
-    ['/runlog', 'Run log', 'runlog']
-  ]]
+const COUNTRY_NAV = [
+  ['/', 'Dashboard', 'dashboard'],
+  ['/leads', 'Leads', 'leads'],
+  ['/approvals', 'Approvals', 'approvals'],
+  ['/meetings', 'Meetings', 'calendar'],
+  ['/alerts', 'Alerts', 'alerts']
 ]
+const SETUP_NAV = [['/settings', 'Settings', 'settings'], ['/runlog', 'Run log', 'runlog']]
 
 function sidebar(title) {
   const st = getState().settings
+  const c = country()
   // Approvals is only in the menu during the first live week; after that the page is reached from alerts about blocked drafts.
   const showApprovals = !st.mail1ApprovalUntil || new Date(Date.now() + 19800000).toISOString().slice(0, 10) <= st.mail1ApprovalUntil
+  const link = (href, label, ic, on) => `<a href="${href}" ${on ? 'class="active" aria-current="page"' : ''}>${ic}<span>${label}</span></a>`
   return `
   <aside class="side">
-    <a class="logo" href="/"><img src="/static/msg91.svg" alt="MSG91"><span>Singapore Outreach</span></a>
+    <a class="logo" href="/"><img src="/static/msg91.svg" alt="MSG91"><span>Partner Bot</span></a>
     <nav>
-      ${NAV.map(([group, items]) => `
-        <div class="nav-group">${group}</div>
-        ${items.filter(([href]) => href !== '/approvals' || showApprovals || title === 'Approvals').map(([href, label, ic]) => `<a href="${href}" class="${label === title ? 'active' : ''}">${icon(ic)}<span>${label}</span></a>`).join('')}
-      `).join('')}
+      ${link('/', 'Home', icon('home'), title === 'Home')}
+      ${c?.ready ? `<div class="nav-bot">${creature(c, 'tiny')}<span>${esc(c.bot)}</span></div>
+        ${COUNTRY_NAV.filter(([href]) => href !== '/approvals' || showApprovals || title === 'Approvals').map(([href, label, ic]) => link(at(href), label, icon(ic), label === title)).join('')}` : ''}
+      <div class="nav-group">Setup</div>
+      ${SETUP_NAV.map(([href, label, ic]) => link(href, label, icon(ic), label === title)).join('')}
     </nav>
     <div class="side-foot">
       <a href="/settings" class="mode ${st.testMode ? 'test' : 'live'}">${icon(st.testMode ? 'flask' : 'mail')}<span>${st.testMode ? 'Test mode on' : 'Live sending'}</span></a>
       ${st.pauseAllSending ? `<a href="/settings" class="mode paused">${icon('pause')}<span>Sending paused</span></a>` : ''}
-      <a href="/logout" class="logout">${icon('logout')}<span>Log out</span></a>
+      <form method="post" action="/me" class="me"><label>You are <select name="who" onchange="this.form.submit()">${who() ? '' : '<option value="">Choose…</option>'}${WHO.map((n) => `<option ${n === who() ? 'selected' : ''}>${n}</option>`).join('')}</select></label><noscript><button>Save</button></noscript></form>
+      ${loginOn() ? `<a href="/logout" class="logout">${icon('logout')}<span>Log out</span></a>` : ''}
     </div>
   </aside>`
 }
 
-export function layout(title, body, { nav = true, subtitle = '', actions = '' } = {}) {
+export function layout(title, body, { nav = true, head = true, subtitle = '', actions = '' } = {}) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · MSG91 Singapore Outreach</title>
+<title>${esc(title)} ${country() ? `· ${esc(country().name)} ` : ''}· ${APP_NAME}</title>
 <link rel="icon" href="/static/msg91.svg">
 <link rel="stylesheet" href="/static/app.css"></head>
 <body class="${nav ? 'with-side' : 'bare'}">
 ${nav ? `${sidebar(title)}
 <div class="page">
-  <header class="top">
-    <div><h1>${esc(title)}</h1>${subtitle ? `<p class="sub">${subtitle}</p>` : ''}</div>
+  ${head ? `<header class="top">
+    <div>${country()?.ready ? `<div class="crumb">${esc(country().name)}</div>` : ''}<h1>${esc(title)}</h1>${subtitle ? `<p class="sub">${subtitle}</p>` : ''}</div>
     <div class="top-actions">${actions}</div>
-  </header>
+  </header>` : ''}
   <main>${body}</main>
 </div>` : `<main class="bare-main">${body}</main>`}
 </body></html>`

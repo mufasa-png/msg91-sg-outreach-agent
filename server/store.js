@@ -22,7 +22,7 @@ const DEFAULTS = {
   settings: {
     testMode: true,
     testInboxes: Object.fromEntries(OWNERS.map((o) => [o.key, o.testInbox])),
-    researchPerDay: 10,
+    researchPerDay: 20, // all countries together; each gets an equal share (countries.js)
     researchDays: ['Mon', 'Tue', 'Wed'],
     firstMailDays: ['Mon', 'Tue', 'Wed'],
     followUpGapDays: 2, // every 2nd day; Sat/Sun move to Mon
@@ -50,10 +50,10 @@ function read() {
   try {
     const s = JSON.parse(fs.readFileSync(FILE, 'utf8'))
     // 2026-12-19: caps raised from 25/70 to 35/100 (Mail 1 now goes to up to 3 people). Saved old defaults move up.
-    // 2026-12-19: 20 leads a day. Saved old defaults (25/70, 35/100, send cap 50) move up to 70/240 and 80.
+    // 2026-12-19: 20 leads a day. Saved old defaults (25/70, 35/100) move up to 70/240.
     if ([25, 35].includes(s.settings?.apolloCreditsPerDay) && [70, 100].includes(s.settings?.apolloCreditsPerWeek)) Object.assign(s.settings, { apolloCreditsPerDay: 70, apolloCreditsPerWeek: 240 })
-    if (s.settings?.dailySendCap === 50) s.settings.dailySendCap = 80
     if (s.settings && !s.settings.mail1ApprovalUntil) s.settings.mail1ApprovalUntil = '2027-01-10'
+    if (s.settings?.researchPerDay === 10) s.settings.researchPerDay = 20 // 20 a day since 2026-12-19; the old default was still saved
     return {
       ...DEFAULTS,
       ...s,
