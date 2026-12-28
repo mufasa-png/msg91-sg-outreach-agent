@@ -4,7 +4,8 @@
 import { fresh, addRows, updateRow, run } from './sheet.js'
 import { raiseAlert } from './alerts.js'
 import { getState } from './store.js'
-import { todayIST, istNow, addDays, domainOf, firstEmail, PERSONAL, isTrue } from './util.js'
+import { todayIST, istNow, addDays, domainOf, firstEmail, PERSONAL, isTrue, groupBy } from './util.js'
+import { COUNTRIES, countryOf } from './countries.js'
 
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
 
@@ -21,19 +22,21 @@ const GOOD = [
 ]
 const RANK = [[/\b(head|director|lead|vp|vice president|chief)\b/i, 3], [/\bmanager\b/i, 2], [/\b(associate|executive|officer|analyst)\b/i, 1]]
 const BAD = /\b(marketing|finance|financial|accountant|accounting|hr|human resources|talent|recruit|admin|legal|counsel|engineer|developer|designer|intern|assistant|procurement|it support)\b/i
-const OTHER_MARKET = /\b(spain|portugal|vietnam|indonesia|thailand|malaysia|philippines|japan|korea|china|india|europe|emea|americas|usa|uk|germany|france|middle east|africa|australia|latam|dubai|uae)\b/i
+const OTHER_MARKET = /\b(spain|portugal|vietnam|indonesia|thailand|malaysia|philippines|japan|korea|china|india|europe|emea|americas|usa|uk|germany|france|middle east|africa|australia|latam|dubai|uae|singapore)\b/gi
 export const SENIOR = /\b(founder|co-founder|ceo|coo|chief|chair|chairman|chairperson|board|president|managing director|executive director|managing partner|founding partner|general partner|director|head)\b/i
 
-export function scoreTitle(title, loc = '') {
+const IN_COUNTRY = { sg: /singapore/i, uk: /\b(uk|united kingdom|england|scotland|wales|northern ireland|london)\b/i }
+const inCountry = (text, place) => (IN_COUNTRY[place.key] || new RegExp(place.name, 'i')).test(text)
+export function scoreTitle(title, loc = '', place = COUNTRIES[0]) {
   const t = String(title || '')
   if (!t) return -1
   let s = Math.max(0, ...GOOD.map(([re, w]) => (re.test(t) ? w : 0))) // best match, so one word is not counted twice
   if (s === 0) return BAD.test(t) ? -1 : 0 // only partnerships, ecosystem, programme, startup and CXO titles fit; "Director" alone does not
   s += RANK.reduce((n, [re, w]) => n + (re.test(t) ? w : 0), 0)
   // Lower: people who cover another country, and fundraising or alumni roles (not startup partnerships).
-  if (OTHER_MARKET.test(t)) s -= 8
+  if ((t.match(OTHER_MARKET) || []).some((w) => !inCountry(w, place))) s -= 8
   if (/fundrais|philanthrop|advancement|alumni relations|donor|executive education|faculty|professor|lecturer/i.test(t)) s -= 6
-  if (/singapore/i.test(loc)) s += 2
+  if (inCountry(loc, place)) s += 2
   return s
 }
 
@@ -52,17 +55,17 @@ export function domainsToTry(domain) {
   while (d.split('.').length > (SUFFIX2.test(d) ? 3 : 2)) { d = d.split('.').slice(1).join('.'); out.push(d) }
   return out.filter(Boolean)
 }
-// Singapore-based people first: global organisations (Antler, Plug and Play, Endeavor) otherwise return staff in other countries.
-// Only when nobody fits in Singapore are people elsewhere used.
-async function searchPeople(domain, extra = {}, perPage = 100, { fits = (p) => scoreTitle(p.title) > 0 } = {}) {
+// People in the lead's own country first: global organisations (Antler, Plug and Play, Endeavor) otherwise return staff in other countries.
+// Only when nobody fits there are people elsewhere used.
+async function searchPeople(place, domain, extra = {}, perPage = 100, { fits = (p) => scoreTitle(p.title) > 0 } = {}) {
   for (const d of domainsToTry(domain)) {
     const ask = (loc) => run('apollo', 'Search_People_by_Filters', 'v3', {
       ...extra, employer_filters: { q_organization_domains_list: d },
       ...(loc ? { person_filters: { ...(extra.person_filters || {}), person_locations: loc } } : {}),
       pagination_settings: { page: 1, per_page: perPage }
     })
-    const sg = peopleOf(await ask('Singapore'))
-    if (sg.some(fits)) return sg.map((p) => ({ ...p, inSingapore: true }))
+    const local = peopleOf(await ask(place.name))
+    if (local.some(fits)) return local
     const all = peopleOf(await ask(''))
     if (all.length) return all
   }
@@ -79,8 +82,9 @@ function sameCompany(email, orgDomain, p) {
 const matchOf = (r) => r?.person || r?.matches?.[0] || r?.people?.[0] || r?.data?.person || r?.data?.matches?.[0] || (r?.email !== undefined ? r : null)
 
 // Credits used, from the Runs tab (Contacts runs record their credits).
-export async function creditsUsed() {
-  const runs = await fresh('Runs')
+// The dashboard passes the saved copy; the job always reads again before it spends.
+export async function creditsUsed(read = fresh) {
+  const runs = await read('Runs')
   const today = todayIST()
   const d = istNow()
   const weekStart = addDays(today, -((d.dow + 6) % 7)) // Monday
@@ -127,13 +131,14 @@ async function reveal(candidate, orgDomain, budget) {
 // Finds To + Cc for one lead. Returns rows for the Contacts tab and a note.
 async function contactsForLead(master, budget) {
   const orgId = master['Org ID']
+  const place = countryOf(orgId)
   const domain = domainOf(master.Website)
   const out = []
   const notes = []
   let candidates = []
   if (domain) {
-    candidates = (await searchPeople(domain))
-      .map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p)) }))
+    candidates = (await searchPeople(place, domain))
+      .map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p), place) }))
       .filter((p) => p.id && p.score > 0)
       .sort((a, b) => b.score - a.score)
   } else notes.push('no website domain')
@@ -148,7 +153,7 @@ async function contactsForLead(master, budget) {
     if (got.status === 'unverified') { notes.push(`${got.name}: email not verified, not used`); continue }
     if (out.some((o) => o.Email === got.email) || later.some((o) => o.Email === got.email)) continue
     ;(got.otherCompany ? later : out).push({
-      'Org ID': orgId, Name: got.name, Title: got.title + (got.based && !/singapore/i.test(got.based) ? ` (based in ${got.based})` : ''),
+      'Org ID': orgId, Name: got.name, Title: got.title + (got.based && !inCountry(got.based, place) ? ` (based in ${got.based})` : ''),
       Email: got.email, Role: 'Cc', LinkedIn: got.linkedin, Source: 'Apollo',
       'Email status': got.status, 'Found on': todayIST(), 'Apollo credits used': 1
     })
@@ -170,15 +175,16 @@ async function contactsForLead(master, budget) {
 
 // Senior Cc for Mail 4 ("Hi [First Name] and [Organisation] team"): one senior person not on the thread yet.
 async function seniorFor(master, have, budget) {
+  const place = countryOf(master['Org ID'])
   const domain = domainOf(master.Website)
   if (!domain) return { notes: ['no domain for senior Cc'] }
-  const seniors = await searchPeople(domain, { person_filters: { person_seniorities: ['owner', 'founder', 'c_suite', 'partner', 'vp', 'head', 'director'] } }, 50)
+  const seniors = await searchPeople(place, domain, { person_filters: { person_seniorities: ['owner', 'founder', 'c_suite', 'partner', 'vp', 'head', 'director'] } }, 50)
   const haveNames = new Set(have.map((c) => c.Name.toLowerCase().split(' ')[0]))
   const notOnThread = (p) => p.id && !haveNames.has(String(p.first_name || '').toLowerCase())
   let pick = seniors.filter((p) => notOnThread(p) && SENIOR.test(p.title || ''))
   if (!pick.length) {
     // No senior person left (for example the CXO is already on the thread): the most appropriate person not on it yet.
-    pick = (await searchPeople(domain)).filter(notOnThread).map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p)) })).filter((p) => p.score > 0).sort((a, b) => b.score - a.score)
+    pick = (await searchPeople(place, domain)).filter(notOnThread).map((p) => ({ ...p, score: scoreTitle(p.title, personLoc(p), place) })).filter((p) => p.score > 0).sort((a, b) => b.score - a.score)
   }
   for (const c of pick.slice(0, 2)) {
     const got = await reveal(c, domain, budget)
@@ -199,7 +205,8 @@ export async function findContacts({ deadline = Date.now() + 4 * 60_000 } = {}) 
   const st = getState().settings
   const [outreach, masterRows, contacts] = await Promise.all([fresh('Outreach'), fresh('Partner Master'), fresh('Contacts')])
   const master = Object.fromEntries(masterRows.map((m) => [m['Org ID'], m]))
-  const byOrg = (id) => contacts.filter((c) => c['Org ID'] === id)
+  const contactsOf = groupBy(contacts, (c) => c['Org ID'])
+  const byOrg = (id) => contactsOf.get(id) || []
   const budget = new Budget(await creditsUsed(), st)
   let leads = 0
   const notes = []

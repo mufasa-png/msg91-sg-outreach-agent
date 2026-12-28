@@ -9,7 +9,8 @@ import { helloDirect, helloBlocked, helloSend, helloAssign, helloSigner } from '
 import { checkGmailThread, checkHelloThread, seenAlerts } from './replies.js'
 import { searchLeads, pausedLeads, GMAIL, HELLO } from './inbox.js'
 import { ownerByShort, signBody } from './drafts.js'
-import { todayIST, istStamp, nextWorkingDay, followUpDate, isWorkingDay, isTrue, sleep } from './util.js'
+import { todayIST, istStamp, nextWorkingDay, followUpDate, isWorkingDay, isTrue, sleep, indexBy } from './util.js'
+import { countriesOn, countryOf } from './countries.js'
 
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -44,8 +45,9 @@ export function outgoing(mail, st, via = 'hello') {
 
 const idsOf = (r) => { const d = r?.data && typeof r.data === 'object' ? r.data : r; return { chatId: d?.chat_id, ticketId: d?.ticket_id, messageId: d?.message_id } }
 
-// Sends up to `max` due mails, `gapMs` apart. `force` skips the time-window check (the "Send now" button).
-export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
+// Sends up to `max` due mails, `gapMs` apart. `force` skips the working-day check (the "Send now" button).
+// `countries`: only leads of these countries (the ones whose sending window is open).
+export async function sendDue({ max = 3, gapMs = 90_000, force = false, countries = countriesOn() } = {}) {
   const s = getState()
   const st = s.settings
   const p = s.picks.msg91
@@ -61,7 +63,9 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
   const [mails, outreach, alerts] = await Promise.all([fresh('Mails'), fresh('Outreach'), fresh('Alerts')])
   const paused = pausedLeads(alerts)
   const sentToday = mails.filter((m) => m.Status === 'Sent' && String(m['Sent at']).startsWith(today)).length
-  const due = mails.filter((m) => m.Status === 'Approved' && m['Due date'] <= today)
+  const leadById = indexBy(outreach, 'Org ID')
+  const mailById = indexBy(mails, 'Mail ID')
+  const due = mails.filter((m) => m.Status === 'Approved' && m['Due date'] <= today && countries.includes(countryOf(m['Org ID'])))
     .sort((a, b) => a['Due date'].localeCompare(b['Due date']) || a.Step.localeCompare(b.Step))
   let sent = 0
   const notes = []
@@ -69,7 +73,7 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
 
   for (const m of due) {
     if (sent >= max) break
-    const o = outreach.find((x) => x['Org ID'] === m['Org ID'])
+    const o = leadById.get(m['Org ID'])
     const step = Number(String(m.Step).replace(/\D/g, ''))
     // Sent earlier but the sheet could not be updated: finish the record, never send twice.
     const unrecorded = getState().unrecorded[m['Mail ID']]
@@ -93,7 +97,7 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false } = {}) {
     if (!out.owner || !out.to) { await fail(m, 'No sender or recipient'); continue }
     if (via === 'hello' && step === 1 && !assignee) { notes.push(`${out.owner.short}'s Hello agent not picked`); continue }
     if (via === 'hello' && step > 1 && !(o['Hello chat ID'] && o['Last message ID'])) { await fail(m, 'No mail thread saved from Mail 1'); continue }
-    if (step > 1 && !st.testMode && mails.some((x) => x['Mail ID'] === `${m['Org ID']}-M1` && x['Test mode'] === 'Yes')) { await fail(m, 'Mail 1 was only a test, so there is no real thread to reply in'); continue }
+    if (step > 1 && !st.testMode && mailById.get(`${m['Org ID']}-M1`)?.['Test mode'] === 'Yes') { await fail(m, 'Mail 1 was only a test, so there is no real thread to reply in'); continue }
 
     if (sent > 0) await sleep(gapMs)
     // Look for a reply once more just before a follow-up, in the thread and as a separate mail. If the mailbox cannot be read, the mail waits.
@@ -178,11 +182,11 @@ async function fail(m, why) {
 }
 
 // After the send window: drafts still not approved move to the next working day.
-export async function rollUnapproved() {
+export async function rollUnapproved({ countries = countriesOn() } = {}) {
   const st = getState().settings
   const today = todayIST()
   const next = nextWorkingDay(today, st.holidays)
-  const late = (await fresh('Mails')).filter((m) => m.Status === 'Draft' && m['Due date'] <= today)
+  const late = (await fresh('Mails')).filter((m) => m.Status === 'Draft' && m['Due date'] <= today && countries.includes(countryOf(m['Org ID'])))
   for (const m of late) await updateRow('Mails', m._rowNumber, { 'Due date': next })
   return { count: late.length, summary: `${late.length} unapproved drafts moved to ${next}` }
 }

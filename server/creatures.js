@@ -1,5 +1,7 @@
+import { isOn } from './countries.js'
+
 // Each country's bot: a glossy sphere wrapped in the country's flag, with a dark visor and two lit eyes.
-// A new country only needs its flag in FLAGS. A bot that is not ready yet has its eyes closed.
+// A new country only needs its flag in FLAGS. A bot that is off has its eyes closed.
 const star = (x, y, r) => `<path fill="#fff" d="M${Array.from({ length: 10 }, (_, i) => {
   const a = (i * 36 - 90) * Math.PI / 180
   const q = i % 2 ? r * 0.4 : r
@@ -18,7 +20,8 @@ const FLAGS = {
 
 export function creature(c, size = '') {
   const id = `bot-${c.key}${size ? '-' + size : ''}` // the page can show the same bot twice, in two sizes
-  const eyes = c.ready
+  const on = isOn(c)
+  const eyes = on
     ? '<g class="eyes" fill="#E9F7FF"><rect x="76" y="91" width="12" height="26" rx="6"/><rect x="112" y="91" width="12" height="26" rx="6"/></g>'
     : '<g fill="#7F93A8"><rect x="72" y="103" width="20" height="5" rx="2.5"/><rect x="108" y="103" width="20" height="5" rx="2.5"/></g>'
   return `<svg class="creature ${size}" viewBox="0 0 200 212" aria-hidden="true">
@@ -30,7 +33,7 @@ export function creature(c, size = '') {
     </defs>
     <ellipse class="floor" cx="100" cy="202" rx="62" ry="9" fill="url(#${id}-floor)"/>
     <g class="float">
-      <g clip-path="url(#${id}-ball)"${c.ready ? '' : ' opacity=".92"'}>
+      <g clip-path="url(#${id}-ball)"${on ? '' : ' opacity=".92"'}>
         <g transform="rotate(-10 100 100)">${FLAGS[c.key] || '<rect x="-40" y="-40" width="280" height="280" fill="#1E75BA"/>'}</g>
         <rect width="200" height="200" fill="url(#${id}-light)"/>
         <path d="M30 150a86 86 0 0 0 140 0 92 92 0 0 1-140 0z" fill="#fff" opacity=".22"/>

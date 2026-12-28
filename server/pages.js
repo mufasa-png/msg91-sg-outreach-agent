@@ -8,7 +8,8 @@ import { channelOf } from './gmail.js'
 import { POSSIBLE, markReplied } from './inbox.js'
 import { layout, esc, icon, empty } from './views.js'
 import { WHO, who, at, country } from './context.js'
-import { istStamp, orgName, firstName, todayIST } from './util.js'
+import { istStamp, orgName, firstName, todayIST, indexBy, groupBy } from './util.js'
+import { isOn, windowIST } from './countries.js'
 
 // Asks for a name only when this browser has not given one yet (at login, or at the bottom of the menu).
 export const whoSelect = () => who() ? '' : `<select name="who" required><option value="">Your name…</option>${WHO.map((n) => `<option>${n}</option>`).join('')}</select>`
@@ -59,10 +60,10 @@ export function mountPages(app) {
         ${ready ? `<form method="post" action="${at('/approvals/all')}" class="form-row"><input type="hidden" name="owner" value="${o.short}">${whoSelect()}
           <button class="ghost">Approve all ${ready} ready</button></form>` : ''}</div>${mine.map(card).join('')}`
     }).join('')
-    const body = (drafts.length ? groups : empty('approvals', 'Nothing to approve', (st.mail1ApprovalUntil && todayIST() <= st.mail1ApprovalUntil ? `Mail 1 drafts arrive at 07:15 India time; approve them by ${st.approvalCutoffIST}. Approval is needed until ${st.mail1ApprovalUntil}. Follow-ups never need approval: they send automatically.` : 'All mails send automatically now. A draft only shows here when it has a gap to fill, such as a missing first name.')))
+    const body = (drafts.length ? groups : empty('approvals', 'Nothing to approve', (st.mail1ApprovalUntil && todayIST() <= st.mail1ApprovalUntil ? `Mail 1 drafts arrive at 07:15 India time; approve them by ${windowIST(country()).cutoff}. Approval is needed until ${st.mail1ApprovalUntil}. Follow-ups never need approval: they send automatically.` : 'All mails send automatically now. A draft only shows here when it has a gap to fill, such as a missing first name.')))
       + (approved.length ? `<div class="card" style="margin-top:18px"><h2>Approved, waiting to send</h2><table><tr><th>Mail</th><th>To</th><th>Due</th><th>Approved by</th></tr>
         ${approved.map((m) => `<tr><td>${esc(m['Mail ID'])}</td><td>${esc(m.To)}</td><td>${esc(m['Due date'])}</td><td>${esc(m['Approved by'])}</td></tr>`).join('')}</table></div>` : '')
-    res.send(layout('Approvals', body, { subtitle: `${drafts.length} waiting · approve by ${st.approvalCutoffIST} IST` }))
+    res.send(layout('Approvals', body, { subtitle: `${drafts.length} waiting · approve by ${windowIST(country()).cutoff} IST` }))
   })
 
   app.post('/approvals/act', async (req, res) => {
@@ -126,7 +127,7 @@ export function mountPages(app) {
         </table></div>`
     res.send(layout('Meetings', body, {
       subtitle: `${list.filter((m) => m.Status === 'Upcoming').length} upcoming · Discovery Calls booked by ${country().name} leads`,
-      actions: connected ? `<form method="post" action="/jobs/run" class="form-row"><input type="hidden" name="name" value="meetings">${whoSelect()}<button class="ghost">Check Calendly now</button></form>` : ''
+      actions: connected && isOn(country()) ? `<form method="post" action="/jobs/run" class="form-row"><input type="hidden" name="name" value="meetings">${whoSelect()}<button class="ghost">Check Calendly now</button></form>` : ''
     }))
   })
 
@@ -142,18 +143,21 @@ export function mountPages(app) {
     const open = alerts.filter((a) => blank(a['Handled by'])).reverse()
     const done = alerts.filter((a) => !blank(a['Handled by'])).reverse().slice(0, 30)
     const pill = (t) => `<span class="pill ${t === 'Reply' || t === 'Referral' ? 'on' : t === 'Failure' || t === 'Bounce' ? 'off' : 'warn'}">${esc(t)}</span>`
+    const leadById = indexBy(outreach, 'Org ID')
+    const masterById = indexBy(master, 'Org ID')
+    const contactsOf = groupBy(contacts, (c) => c['Org ID'])
     const templates = (a) => {
       if (!['Reply', 'Referral'].includes(a.Type)) return ''
-      const o = outreach.find((x) => x['Org ID'] === a['Org ID'])
-      const m = master.find((x) => x['Org ID'] === a['Org ID'])
-      const to = contacts.find((c) => c['Org ID'] === a['Org ID'] && c.Role === 'To')
+      const o = leadById.get(a['Org ID'])
+      const m = masterById.get(a['Org ID'])
+      const to = contactsOf.get(a['Org ID'])?.find((c) => c.Role === 'To')
       const vals = { 'First Name': firstName(to?.Name) || '[First Name]', Organisation: orgName(m?.Organisation), 'SENDER NAME': (o?.['Gmail thread ID'] && getState().settings.gmailSignName) || ownerByShort(o?.Owner)?.name || '[SENDER NAME]', 'Original subject': o?.['Mail 1 subject'] || '[Original subject]' }
       const keys = a.Type === 'Referral' ? ['internalReferral', 'interested'] : ['interested', 'meetingBooked', 'meetingLater', 'declined', 'internalReferral']
       return `<details class="small"><summary>Reply templates, filled for this lead (copy into ${o?.['Gmail thread ID'] ? 'Gmail' : 'Hello'})</summary>
         ${keys.map((k) => { const r = renderEmail(k, vals); return `<p><b>${k}</b></p><textarea rows="8" readonly>${esc(r.body)}</textarea>` }).join('')}</details>`
     }
     const card = (a, handled) => `<div class="card">
-      <div class="card-head"><div>${pill(a.Type)} <b>${esc(a['Org ID'] || 'Agent')}</b>${(() => { const l = outreach.find((x) => x['Org ID'] === a['Org ID']); return l ? ` ${esc(orgName(l.Organisation))} · ${esc(l.Owner)}` : '' })()} <span class="muted small">${esc(a.From)} · ${esc(a['Received at'])}</span></div>
+      <div class="card-head"><div>${pill(a.Type)} <b>${esc(a['Org ID'] || 'Agent')}</b>${(() => { const l = leadById.get(a['Org ID']); return l ? ` ${esc(orgName(l.Organisation))} · ${esc(l.Owner)}` : '' })()} <span class="muted small">${esc(a.From)} · ${esc(a['Received at'])}</span></div>
         ${handled ? `<span class="muted small">Handled by ${esc(a['Handled by'])} · ${esc(a['Handled at'])}</span>` : ''}</div>
       <p>${esc(a.Summary)}</p>${/^https:\/\/mail\.google\.com\//.test(a['Hello link'] || '') ? `<p class="small"><a href="${esc(a['Hello link'])}" target="_blank" rel="noopener">Open in Gmail</a> <span class="muted">(works for the connected account)</span></p>` : ''}${handled ? '' : templates(a)}
       ${!handled && a.Type === POSSIBLE ? `<p class="small">Follow-ups to this lead are <b>paused</b> until you answer.</p><form method="post" action="${at('/alerts/possible')}" class="form-row"><input type="hidden" name="id" value="${esc(a['Alert ID'])}">${whoSelect()}<button name="reply" value="yes">Yes, it's a reply</button><button class="ghost" name="reply" value="no">Not a reply</button></form>` : ''}

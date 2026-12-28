@@ -11,29 +11,30 @@ import { raiseAlert } from './alerts.js'
 import { NotConnected, fresh } from './sheet.js'
 import { getState, addAudit } from './store.js'
 import { istNow, todayIST } from './util.js'
+import { countriesOn, windowNow } from './countries.js'
 
 export const JOBS = {
   contacts: { label: 'Find contacts (Apollo)', type: 'Contacts', fn: () => findContacts() },
   mail1: { label: 'Make Mail 1 drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'mail1' }) },
   followups: { label: 'Make follow-up drafts', type: 'Drafts', fn: () => makeDrafts({ mode: 'followups' }) },
   send: { label: 'Send approved mails now', type: 'Send', lock: 'send', fn: () => sendDue({ max: 3, force: true }) },
-  sendWindow: { label: 'Send approved mails', type: 'Send', hidden: true, lock: 'send', fn: () => sendDue({ max: 3 }) },
+  sendWindow: { label: 'Send approved mails', type: 'Send', hidden: true, lock: 'send', fn: (o) => sendDue({ ...o, max: 3 }) },
   replies: { label: 'Check replies', type: 'Replies', fn: () => checkReplies() },
   meetings: { label: 'Check meetings booked (Calendly)', type: 'Meetings', fn: () => checkMeetings() },
-  roll: { label: 'Move unapproved drafts to the next working day', type: 'Drafts', fn: () => rollUnapproved() }
+  roll: { label: 'Move unapproved drafts to the next working day', type: 'Drafts', fn: (o) => rollUnapproved(o) }
 }
 
 const running = new Set()
 
 // Runs one job: logs it in Runs and the Run log when it did something or failed. A missing connection is a quiet skip.
-export async function runJob(name, who = 'schedule') {
+export async function runJob(name, who = 'schedule', options) {
   const job = JOBS[name]
   const lock = job.lock || name // the button and the schedule never send at the same time
   if (running.has(lock)) return { summary: `${job.label}: already running` }
   running.add(lock)
   const startedAt = Date.now()
   try {
-    const out = await job.fn()
+    const out = await job.fn(options)
     if (out.count || out.credits || out.note || who !== 'schedule') {
       addAudit(who, `${job.label}: ${out.summary}${out.note ? ` (${out.note})` : ''}`)
       if (out.count || out.credits) await logRun({ type: job.type, startedAt, ok: true, count: out.count, credits: out.credits ?? '', error: out.note || '' })
@@ -75,12 +76,14 @@ const TASKS = {
     }
     return out
   },
-  // every 5 min, 11:00-13:55 Mon-Fri: send in 11:30-13:30, then move unapproved drafts on
+  // every 5 min, 11:00-17:55 Mon-Fri: send for each country whose window is open (countries.js), then move its unapproved drafts on
   '/tasks/send': async () => {
-    const { hm } = istNow()
-    if (hm >= '11:30' && hm <= '13:30') return [await runJob('sendWindow')]
-    if (hm > '13:30') return [await runJob('roll')]
-    return [{ summary: 'Outside the send window' }]
+    const at = (state) => countriesOn().filter((c) => windowNow(c) === state)
+    const [open, after] = [at('open'), at('after')]
+    const out = []
+    if (open.length) out.push(await runJob('sendWindow', 'schedule', { countries: open }))
+    if (after.length) out.push(await runJob('roll', 'schedule', { countries: after }))
+    return out.length ? out : [{ summary: 'Outside the send window' }]
   },
   // 16:00 Mon-Fri: follow-up drafts for the next working day
   '/tasks/afternoon': async () => [await runJob('followups')],

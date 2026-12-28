@@ -53,20 +53,27 @@ ok('without a name, changes are refused', (await call('/settings/pause', { to: '
 ok('name is saved once', (await call('/me', { who: 'Aditi' }, { referer: B + '/settings/limits' })).to === '/settings/limits' && jar.pb_who === 'Aditi')
 ok('return address stays on this site', (await call('/me', { who: 'Aditi' }, { referer: 'http://x.test//evil.test' })).to === '/evil.test')
 
-const pages = ['/', '/sg', '/sg/leads', '/sg/approvals', '/sg/meetings', '/sg/alerts', '/uk', '/uk/leads', '/uk/approvals', '/settings', '/settings/countries', '/settings/limits', '/settings/connections', '/runlog']
+const pages = ['/', '/sg', '/sg/leads', '/sg/approvals', '/sg/meetings', '/sg/alerts', '/uk', '/uk/leads', '/uk/approvals', '/uk/meetings', '/uk/alerts', '/settings', '/settings/countries', '/settings/limits', '/settings/connections', '/runlog']
 const got = Object.fromEntries(await Promise.all(pages.map(async (p) => [p, await call(p)])))
 for (const p of pages) ok(`page ${p}`, got[p].status === 200 && !/undefined|\[object|NaN|Your name…|Could not read the sheet|Singapore Outreach/.test(got[p].text), `${got[p].status} ${got[p].text.match(/.{0,60}(undefined|\[object|NaN|Your name…|Could not read the sheet|Singapore Outreach).{0,60}/)?.[0]}`)
 const [side, main] = [got['/'].text.split('<div class="page">')[0], got['/'].text.split('<div class="page">')[1]]
 ok('home shows both bots', main.includes('href="/sg"') && main.includes('href="/uk"') && main.split('class="creature').length === 3)
 ok('home shows no numbers', !/Organisations|Waiting for approval|leads a day|Open alerts/.test(got['/'].text))
 ok('no countries in the side menu', !/href="\/(sg|uk)"/.test(side) && !/href="\/uk/.test(got['/sg'].text.split('<div class="page">')[0]))
-ok('UK shows no Singapore data', !/S0\d\d|mailcard|name="orgId"/.test(got['/uk/leads'].text + got['/uk/approvals'].text + got['/uk'].text))
+const ukPages = ['/uk', '/uk/leads', '/uk/approvals', '/uk/meetings', '/uk/alerts']
+ok('UK shows no Singapore data', !/S0\d\d|mailcard|name="orgId"|class="card"><div class="card-head"><div><span class="pill/.test(ukPages.map((p) => got[p].text).join('')))
+ok('UK has the same menu as Singapore', ukPages.every((p) => ['', '/leads', '/approvals', '/meetings', '/alerts'].every((x) => got[p].text.includes(`href="/uk${x}"`))))
+ok('UK says it is off', got['/uk'].text.includes('UK Bot is off') && got['/settings/countries'].text.includes('Needs its sheet tabs first'))
+ok('UK cannot be turned on without its tabs', (await call('/settings/country', { key: 'uk', to: 'on' })).status === 400)
 ok('UK changes are refused', (await call('/uk/approvals/act', { mailId: 'S001-M1', action: 'approve' })).status === 400)
 ok('Singapore forms post to Singapore', !/action="\/(approvals|alerts|leads)/.test(got['/sg/approvals'].text + got['/sg/alerts'].text + got['/sg/leads'].text))
 ok('old links open Singapore', (await call('/alerts?x=1')).to === '/sg/alerts?x=1' && (await call('/connections')).to === '/settings/connections')
 ok('unknown page in a country', (await call('/sg/settings')).to === '/sg')
 
 const set = () => getState().settings
+await call('/settings/country', { key: 'sg', to: 'off' }); ok('a country can be turned off', !set().countriesOn.length && (await call('/')).text.split('class="pill off"').length === 3)
+await call('/settings/country', { key: 'sg', to: 'on' }); ok('and on again', set().countriesOn.join() === 'sg')
+ok('research refuses an unknown country', (await fetch(B + '/api/research/known?country=fr', { headers: { authorization: 'Bearer page-test-token' } })).status === 400)
 await call('/settings/pause', { to: 'pause' }); ok('pause sending', set().pauseAllSending === true && getState().audit[0].who === 'Aditi')
 await call('/settings/pause', { to: 'resume' }); ok('resume sending', set().pauseAllSending === false)
 await call('/settings/auto', { to: 'on' }); ok('automatic runs on', set().autoRun === true)

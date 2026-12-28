@@ -1,5 +1,5 @@
 // Meetings booked. Every 15 minutes (with the reply check) the app reads the Discovery Call bookings
-// on the tiger@msg91.com Calendly account, matches each booker to a Singapore lead, and updates the pipeline.
+// on the tiger@msg91.com Calendly account, matches each booker to a lead, and updates the pipeline.
 // The existing viaSocket flow that posts bookings to Slack is not touched; this only reads Calendly.
 import { fresh, addRows, updateRow, run } from './sheet.js'
 import { raiseAlert } from './alerts.js'
@@ -11,7 +11,7 @@ const tail = (uri) => String(uri || '').split('/').filter(Boolean).pop() || ''
 const at = (iso) => (iso ? istStamp(Date.parse(iso)) : '')
 const low = (s) => String(s || '').trim().toLowerCase()
 
-// Which Singapore lead a booking belongs to, or null. Order: contact email, company domain,
+// Which lead a booking belongs to, or null. Order: contact email, company domain,
 // a reply from that address (Alerts), then the organisation name typed in the booking form.
 export function matchBooking(b, { contacts, master, alerts }) {
   const email = low(b.email)
@@ -100,7 +100,7 @@ export async function checkMeetings() {
     }
 
     const match = matchBooking(b, { contacts, master, alerts })
-    if (!match) { notes.unmatched++; continue } // not a Singapore lead (UAE or other)
+    if (!match) { notes.unmatched++; continue } // not one of our leads (UAE or other)
     const o = lead(match.orgId)
     const org = master.find((m) => m['Org ID'] === match.orgId) || {}
     const when = at(b.start_time)

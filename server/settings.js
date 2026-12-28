@@ -1,7 +1,7 @@
 // Settings, in four tabs: General, Countries, Limits, Connections.
 import { getState, update, addAudit, OWNERS } from './store.js'
 import { layout, esc, icon } from './views.js'
-import { COUNTRIES, readyCountries, shareLeads } from './countries.js'
+import { COUNTRIES, countryByKey, isOn, leadsPerDay, shareLeads, windowIST } from './countries.js'
 import { whoSelect } from './pages.js'
 import { approvalOn } from './drafts.js'
 import { channelOf } from './gmail.js'
@@ -49,12 +49,13 @@ function general() {
 
 function countries() {
   const st = getState().settings
-  const share = shareLeads(st.researchPerDay)
+  const onSwitch = (c) => !c.tabs ? '<span class="muted small">Needs its sheet tabs first</span>'
+    : `<form method="post" action="/settings/country" class="form-row" style="margin:0"><input type="hidden" name="key" value="${c.key}">${whoSelect()}<button class="${isOn(c) ? 'danger' : ''}" name="to" value="${isOn(c) ? 'off' : 'on'}">${isOn(c) ? 'Turn off' : 'Turn on'}</button></form>`
   return `<div class="card"><div class="card-head"><h2>Countries</h2><span class="muted small">${st.researchPerDay} leads a day, divided equally between the countries that are on</span></div>
-    <div class="scroll"><table><thead><tr><th>Country</th><th>Status</th><th>Leads a day</th><th>Mails go out (India time)</th><th>Local time</th><th>No mails on</th></tr></thead>
-    <tbody>${COUNTRIES.map((c) => `<tr><td><b>${esc(c.name)}</b></td><td>${c.ready ? '<span class="pill on">On</span>' : '<span class="pill warn">Being set up</span>'}</td>
-      <td>${c.ready ? share[c.key] : '–'}</td><td>${c.sendIST}</td><td>${c.sendLocal}</td><td>${c.weekend}</td></tr>`).join('')}</tbody></table></div>
-    <p class="muted small">When the UK is on, each country gets ${Object.values(shareLeads(st.researchPerDay, COUNTRIES)).join(' and ')} leads a day. Each country's leads are divided equally between ${OWNERS.map((o) => o.short).join(', ')}.</p></div>`
+    <div class="scroll"><table><thead><tr><th>Country</th><th>Status</th><th>Leads a day</th><th>Mails go out (India time)</th><th>Local time</th><th>No mails on</th><th></th></tr></thead>
+    <tbody>${COUNTRIES.map((c) => { const w = windowIST(c); return `<tr><td><b>${esc(c.name)}</b></td><td>${onOff(isOn(c))}</td>
+      <td>${isOn(c) ? leadsPerDay(c) : '–'}</td><td>${w.from} to ${w.to}</td><td>${c.window.join(' to ')}</td><td>${c.weekend}</td><td>${onSwitch(c)}</td></tr>` }).join('')}</tbody></table></div>
+    <p class="muted small">When every country is on, they get ${Object.values(shareLeads(st.researchPerDay, COUNTRIES)).join(' and ')} leads a day. Each country's leads are divided equally between ${OWNERS.map((o) => o.short).join(', ')}. While a country is off, nothing runs for it: no research, contacts, drafts, mails or reply checks.</p></div>`
 }
 
 function limits() {
@@ -76,7 +77,7 @@ function limits() {
     <div class="card"><h2>Fixed schedule</h2>
       ${row('Research', '', `<span>${st.researchPerDay} leads a day, ${st.researchDays.join(', ')}</span>`)}
       ${row('First mails', '', '<span>Same day as the research</span>')}
-      ${row('Approval cut-off', '', `<span>${esc(st.approvalCutoffIST)} India time</span>`)}
+      ${row('Approval cut-off', '', `<span>${COUNTRIES.map((c) => `${esc(c.name)} ${windowIST(c).cutoff}`).join(', ')} (India time)</span>`)}
     </div>`
 }
 
@@ -103,6 +104,13 @@ export function mountSettings(app, { connectionsBody }) {
     update((s) => { s.settings.researchOn = to === 'on' })
     addAudit(who, `Daily research ${to === 'on' ? 'ON' : 'OFF'}`)
   })
+  post('/settings/country', ({ key, to }, who) => {
+    const c = countryByKey(key)
+    if (!c || !['on', 'off'].includes(to)) return 'Pick a country, and on or off.'
+    if (to === 'on' && !c.tabs) return `${c.name} needs its sheet tabs before it can be turned on.`
+    update((s) => { s.settings.countriesOn = COUNTRIES.map((x) => x.key).filter((k) => (k === key ? to === 'on' : s.settings.countriesOn.includes(k))) })
+    addAudit(who, `${c.bot} ${to === 'on' ? 'ON' : 'OFF'}`)
+  }, '/settings/countries')
   post('/settings/pause', ({ to }, who) => {
     if (!['pause', 'resume'].includes(to)) return 'Pick pause or resume.'
     update((s) => { s.settings.pauseAllSending = to === 'pause' })

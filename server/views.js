@@ -1,8 +1,12 @@
+import fs from 'node:fs'
 import { getState } from './store.js'
 import { APP_NAME } from './countries.js'
 import { country, who, at, WHO } from './context.js'
 import { loginOn } from './auth.js'
 import { creature } from './creatures.js'
+
+// The browser keeps the stylesheet until it changes: a new one gets a new address.
+const CSS_V = Math.round(fs.statSync(new URL('../public/app.css', import.meta.url)).mtimeMs).toString(36)
 
 export const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -52,7 +56,7 @@ function sidebar(title) {
     <a class="logo" href="/"><img src="/static/msg91.svg" alt="MSG91"><span>Partner Bot</span></a>
     <nav>
       ${link('/', 'Home', icon('home'), title === 'Home')}
-      ${c?.ready ? `<div class="nav-bot">${creature(c, 'tiny')}<span>${esc(c.bot)}</span></div>
+      ${c ? `<div class="nav-bot">${creature(c, 'tiny')}<span>${esc(c.bot)}</span></div>
         ${COUNTRY_NAV.filter(([href]) => href !== '/approvals' || showApprovals || title === 'Approvals').map(([href, label, ic]) => link(at(href), label, icon(ic), label === title)).join('')}` : ''}
       <div class="nav-group">Setup</div>
       ${SETUP_NAV.map(([href, label, ic]) => link(href, label, icon(ic), label === title)).join('')}
@@ -71,12 +75,12 @@ export function layout(title, body, { nav = true, head = true, subtitle = '', ac
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} ${country() ? `· ${esc(country().name)} ` : ''}· ${APP_NAME}</title>
 <link rel="icon" href="/static/msg91.svg">
-<link rel="stylesheet" href="/static/app.css"></head>
+<link rel="stylesheet" href="/static/app.css?v=${CSS_V}"></head>
 <body class="${nav ? 'with-side' : 'bare'}">
 ${nav ? `${sidebar(title)}
 <div class="page">
   ${head ? `<header class="top">
-    <div>${country()?.ready ? `<div class="crumb">${esc(country().name)}</div>` : ''}<h1>${esc(title)}</h1>${subtitle ? `<p class="sub">${subtitle}</p>` : ''}</div>
+    <div>${country() ? `<div class="crumb">${esc(country().name)}</div>` : ''}<h1>${esc(title)}</h1>${subtitle ? `<p class="sub">${subtitle}</p>` : ''}</div>
     <div class="top-actions">${actions}</div>
   </header>` : ''}
   <main>${body}</main>

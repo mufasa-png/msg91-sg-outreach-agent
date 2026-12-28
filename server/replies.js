@@ -1,5 +1,5 @@
 // Slice 6b: replies, every 15 minutes, from both channels.
-// Gmail: open the threads this app started, then search for replies sent as a separate new mail (inbox.js). Hello: read unreplied open tickets in the inbox and match them to Singapore leads (chat ID first, then sender email or domain), sort them by rules, and act.
+// Gmail: open the threads this app started, then search for replies sent as a separate new mail (inbox.js). Hello: read unreplied open tickets in the inbox and match them to our leads (chat ID first, then sender email or domain), sort them by rules, and act.
 // No AI: anything the rules can't place is treated as a real reply, which stops the sequence and alerts the owner.
 import { fresh, updateRow, run, scriptFor, NotConnected } from './sheet.js'
 import { readThread, newText, gmailAddress, threadLink } from './gmail.js'
@@ -215,7 +215,7 @@ export async function checkHelloReplies() {
         [...text.matchAll(new RegExp(EMAIL_RE, 'g'))].map((x) => byEmail.get(x[0].toLowerCase())).find(Boolean)
       o = orgId && outreach.find((x) => x['Org ID'] === orgId)
     }
-    if (!o) continue // not a Singapore lead: UAE and other mail are left alone
+    if (!o) continue // not one of our leads: UAE and other mail are left alone
     const id = `R-${chatId}-${shortHash(text.slice(0, 500))}`
     if (seen.has(id)) continue
     seen.add(id)

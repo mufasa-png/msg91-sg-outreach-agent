@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import { readRows, addRows } from './sheet.js'
 import { addAudit, getState, OWNERS } from './store.js'
 import { LISTS } from './sheet-schema.js'
+import { COUNTRIES, isOn } from './countries.js'
 
 // GitHub calls these endpoints with a shared token (RESEARCH_TOKEN), never with the login cookie.
 export function requireResearchToken(req, res, next) {
@@ -22,11 +23,11 @@ const uncertain = (s) => /\[uncertain\]/i.test(String(s || ''))
 const today = () => new Date().toISOString().slice(0, 10)
 
 // What research must avoid: every organisation already in the sheet, dropped ones included.
-export async function knownOrgs() {
-  const rows = await readRows('Partner Master')
+export async function knownOrgs(c = COUNTRIES[0]) {
+  const rows = c.tabs ? await readRows('Partner Master', c) : []
   return {
     count: rows.length,
-    on: getState().settings.researchOn, // Settings, Daily research: a scheduled run stops itself when this is false
+    on: getState().settings.researchOn && isOn(c), // Settings, Daily research: a scheduled run stops itself when this is false
     // How many organisations today's research already added: the 07:00 IST backup start skips itself when this is above 0.
     foundToday: rows.filter((r) => String(r['Found on'] || '').slice(0, 10) === today()).length,
     orgs: rows.map((r) => ({ id: r['Org ID'], name: r.Organisation, website: r.Website, tier: r['Fit Tier'] }))
@@ -56,10 +57,11 @@ function check(lead, seen) {
 }
 
 // Checks a batch and writes the good rows. Returns what was accepted and rejected, with reasons.
-export async function ingestBatch(body) {
+export async function ingestBatch(body, c = COUNTRIES[0]) {
+  if (!isOn(c)) throw new Error(`${c.bot} is off`)
   const startedAt = body.startedAt || new Date().toISOString()
   const leads = Array.isArray(body.leads) ? body.leads : []
-  const master = await readRows('Partner Master')
+  const master = await readRows('Partner Master', c)
   const seen = new Set(master.flatMap((r) => [norm(r.Organisation), domain(r.Website)]).filter(Boolean))
 
   let nextNum = 1 + Math.max(0, ...master.map((r) => Number(String(r['Org ID'] || '').replace(/\D/g, '')) || 0))
@@ -74,7 +76,7 @@ export async function ingestBatch(body) {
     const { why, sources, tier, keys } = check(lead, seen)
     if (why.length) { rejected.push({ organisation: lead.organisation || '(none)', why }); continue }
     keys.forEach((k) => seen.add(k))
-    const id = `S${String(nextNum++).padStart(3, '0')}`
+    const id = `${c.idPrefix}${String(nextNum++).padStart(3, '0')}`
     const owner = tier === 'Drop' ? '' : OWNERS[(ownerIdx = (ownerIdx + 1) % OWNERS.length)].short
     accepted.push({ id, owner, tier, lead, sources })
   }
@@ -85,8 +87,8 @@ export async function ingestBatch(body) {
     Organisation: lead.organisation,
     'Programme / unit': lead.programme || '',
     Type: lead.type,
-    Country: 'Singapore',
-    City: lead.city || 'Singapore',
+    Country: c.name,
+    City: lead.city || c.name,
     Website: lead.website || 'not confirmed',
     'Fit Tier': tier,
     'Fit Reason': lead.fitReason || '',
@@ -118,7 +120,7 @@ export async function ingestBatch(body) {
     type: 'Research', startedAt, ok: true, count: real.length,
     error: rejected.length ? `Rejected ${rejected.length}: ` + rejected.map((r) => `${r.organisation} (${r.why.join(', ')})`).join('; ') : ''
   })
-  addAudit('research', `Batch: ${real.length} new leads, ${accepted.length - real.length} drops, ${rejected.length} rejected`)
+  addAudit('research', `${c.name} batch: ${real.length} new leads, ${accepted.length - real.length} drops, ${rejected.length} rejected`)
   return result
 }
 

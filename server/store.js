@@ -22,6 +22,7 @@ const DEFAULTS = {
   settings: {
     testMode: true,
     testInboxes: Object.fromEntries(OWNERS.map((o) => [o.key, o.testInbox])),
+    countriesOn: ['sg'], // the switches in Settings, Countries
     researchPerDay: 20, // all countries together; each gets an equal share (countries.js)
     researchDays: ['Mon', 'Tue', 'Wed'],
     firstMailDays: ['Mon', 'Tue', 'Wed'],

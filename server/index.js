@@ -6,12 +6,12 @@ import { getState, update, addAudit, OWNERS } from './store.js'
 import { loginOn, checkPassword, setSession, clearSession, requireLogin } from './auth.js'
 import { layout, esc, icon, empty } from './views.js'
 import { requireResearchToken, knownOrgs, ingestBatch, logRun } from './research.js'
-import { rows, rows as sheetRows, invalidate } from './sheet.js'
+import { rows, rows as sheetRows, invalidate, warm } from './sheet.js'
 import { mountTasks } from './jobs.js'
 import { mountPages, jobButtons, whoSelect } from './pages.js'
 import { mountSettings } from './settings.js'
 import { requestContext, country, at, WHO, who, setWho, cameFrom } from './context.js'
-import { APP_NAME, COUNTRIES, shareLeads } from './countries.js'
+import { APP_NAME, COUNTRIES, countryByKey, isOn, leadsPerDay, windowIST } from './countries.js'
 import { creature } from './creatures.js'
 import { creditsUsed } from './contacts.js'
 import { approvalOn } from './drafts.js'
@@ -126,14 +126,19 @@ app.get('/logout', (req, res) => {
   res.redirect('/login')
 })
 
-app.use('/static', express.static(fileURLToPath(new URL('../public', import.meta.url))))
+app.use('/static', express.static(fileURLToPath(new URL('../public', import.meta.url)), { maxAge: '1h' }))
 // ---------- research (GitHub Actions, token auth) ----------
+// The country comes as ?country=uk or in the batch; without one it is Singapore. An unknown one is refused.
+app.use('/api/research', express.json({ limit: '1mb' }), (req, res, next) => {
+  req.place = countryByKey(req.query.country || req.body?.country || 'sg')
+  req.place ? next() : res.status(400).json({ error: 'Unknown country' })
+})
 app.get('/api/research/known', requireResearchToken, async (req, res) => {
-  try { res.json(await knownOrgs()) } catch (e) { console.error('known failed:', e.message); res.status(502).json({ error: e.message }) }
+  try { res.json(await knownOrgs(req.place)) } catch (e) { console.error('known failed:', e.message); res.status(502).json({ error: e.message }) }
 })
 app.post('/api/research/batch', requireResearchToken, express.json({ limit: '1mb' }), async (req, res) => {
   try {
-    const result = await ingestBatch(req.body || {})
+    const result = await ingestBatch(req.body || {}, req.place)
     invalidate()
     res.json(result)
   } catch (e) {
@@ -168,27 +173,24 @@ if (process.env.PREVIEW_ONLY) {
 // Who is using this browser: shown at the bottom of the menu, and written next to every change.
 app.post('/me', (req, res) => { setWho(res, req.body.who); res.redirect(cameFrom(req)) })
 
-// ---------- home: one card per country, no numbers (so it never reads the sheet) ----------
+// ---------- home: one card per country, no numbers (so it never waits for the sheet) ----------
 app.get('/', (req, res, next) => {
   if (country()) return next()
+  warm() // the sheet is read while the person picks a bot
   const card = (c) => `<a class="bot-card" href="/${c.key}">
     ${creature(c)}
     <h2>${esc(c.bot)}</h2>
-    ${c.ready ? '<span class="pill on">On</span>' : '<span class="pill warn">Being set up</span>'}</a>`
+    ${isOn(c) ? '<span class="pill on">On</span>' : '<span class="pill off">Off</span>'}</a>`
   res.send(layout('Home', `<div class="bots"><h1>${who() ? `Hi ${esc(who())}, choose` : 'Choose'} a bot</h1><p class="muted">Each one finds MSG91 Startup Program partners in its own country.</p><div class="bot-row">${COUNTRIES.map(card).join('')}</div></div>`, { head: false }))
 })
 
 const modeBanners = (st) => `
+  ${isOn(country()) ? '' : `<div class="banner paused">${icon('pause')}<span><b>${esc(country().bot)} is off.</b> Nothing runs for ${country().the || ''}${esc(country().name)}: no research, no contacts, no mails.</span><a href="/settings/countries">Settings</a></div>`}
   ${st.testMode ? `<div class="banner test">${icon('flask')}<span><b>Test mode is on.</b> Every mail goes to the owners' own test inboxes, never to real contacts.</span><a href="/settings">Settings</a></div>` : ''}
   ${st.pauseAllSending ? `<div class="banner paused">${icon('pause')}<span><b>All sending is paused.</b></span><a href="/settings">Resume</a></div>` : ''}`
 
-// A country that is not ready yet has no data: none of its pages may show or change another country's.
-app.use((req, res, next) => {
-  const c = country()
-  if (!c || c.ready) return next()
-  if (req.method !== 'GET') return res.status(400).send(`${c.bot} is still being set up.`)
-  res.send(layout(c.bot, `<div class="card empty">${creature(c)}<h2>${esc(c.bot)} is being set up</h2><p class="muted">Its leads, approvals, meetings and alerts will open here.</p><p><a class="btn ghost" href="/">Back to all bots</a></p></div>`, { head: false }))
-})
+// The pages of a country that is off can be looked at, but nothing on them can be changed.
+app.use((req, res, next) => (req.method === 'GET' || !country() || isOn(country()) ? next() : res.status(400).send(`${country().bot} is off.`)))
 mountPages(app)
 
 // ---------- country dashboard ----------
@@ -201,7 +203,7 @@ app.get('/', async (req, res) => {
   let credits = { day: 0, week: 0 }
   let meetings = []
   try {
-    ;[leads, mails, alerts, credits, meetings] = await Promise.all([leadRows(), rows('Mails'), rows('Alerts'), creditsUsed(), rows('Meetings')])
+    ;[leads, mails, alerts, credits, meetings] = await Promise.all([leadRows(), rows('Mails'), rows('Alerts'), creditsUsed(rows), rows('Meetings')])
   } catch (e) { console.error('dashboard read failed:', e.message) }
   const today = todayIST()
   const stages = {}
@@ -213,15 +215,16 @@ app.get('/', async (req, res) => {
     `<li><span class="tick ${done ? 'done' : wait ? 'wait' : ''}">${icon('check')}</span><span class="what">${what}</span><span class="muted small">${note}</span></li>`
   const viaGmail = channelOf(s.settings) === 'gmail'
   const pickedAgents = OWNERS.filter((o) => p.assignees[o.key]).length
+  const w = windowIST(c)
   const sched = [
-    ['06:00', `Research finds ${shareLeads(s.settings.researchPerDay)[c.key]} new organisations (Mon to Wed)` + (s.settings.researchOn ? '' : ' · off')],
+    ['06:00', `Research finds ${leadsPerDay(c)} new organisations (Mon to Wed)` + (s.settings.researchOn && isOn(c) ? '' : ' · off')],
     ['06:45', 'Contacts found in Apollo'],
     ['07:15', approvalOn(s.settings) ? `Mail 1 drafts ready for approval (until ${s.settings.mail1ApprovalUntil})` : 'Mail 1 drafts made and approved automatically'],
-    ...(approvalOn(s.settings) ? [['11:15', 'Mail 1 approval cut-off (first live week only)']] : []),
-    ['11:30', `Mails go out (${c.sendLocal} ${c.clock})`],
+    ...(approvalOn(s.settings) ? [[w.cutoff, 'Mail 1 approval cut-off (first live week only)']] : []),
+    [w.from, `Mails go out (${c.window.join(' to ')} ${c.clock})`],
     ['16:00', 'Tomorrow\'s follow-ups made; they send automatically'],
     ['18:30', 'Daily summary']
-  ]
+  ].sort((a, b) => a[0].localeCompare(b[0]))
   const avatars = ['', 'a2', 'a3']
   res.send(
     layout('Dashboard', `
@@ -235,18 +238,18 @@ app.get('/', async (req, res) => {
       </div>
       <div class="grid g2" style="margin-top:18px">
         <div class="card">
-          <div class="card-head"><h2>Setup</h2><span class="pill blue">Go-live Mon 4 Jan</span></div>
+          <div class="card-head"><h2>Setup</h2>${isOn(c) ? '<span class="pill blue">Go-live Mon 4 Jan</span>' : '<span class="pill off">Off</span>'}</div>
           <ul class="checks">
             ${check(!!s.connections['google-sheets'], 'Google Sheets connected', '')}
-            ${check(!!process.env.SPREADSHEET_ID, 'Pipeline sheet created', process.env.SPREADSHEET_ID ? `<a href="https://docs.google.com/spreadsheets/d/${esc(process.env.SPREADSHEET_ID)}" target="_blank" rel="noopener">Open</a>` : '')}
+            ${check(!!process.env.SPREADSHEET_ID && !!c.tabs, 'Pipeline sheet created', !c.tabs ? `Its ${c.name} tabs are not made yet` : process.env.SPREADSHEET_ID ? `<a href="https://docs.google.com/spreadsheets/d/${esc(process.env.SPREADSHEET_ID)}" target="_blank" rel="noopener">Open</a>` : '')}
             ${viaGmail ? `${check(!!s.connections.gmail, 'Gmail connected', s.connections.gmail ? esc(s.picks.gmail.email || '') : 'Waiting for your manager', true)}
             ${check(!!s.settings.gmailSignName, 'Gmail signature set', s.settings.gmailSignName ? esc(s.settings.gmailSignName) : 'Settings, after connecting Gmail', true)}`
             : `${check(!!s.connections.msg91 || helloStatus().connected, 'MSG91 Hello connected', helloStatus().needsSignIn ? 'Signed out: connect again' : '', true)}
             ${check(!!p.inboxId && pickedAgents === OWNERS.length, 'Inbox and owners\' Hello agents picked', `${pickedAgents}/${OWNERS.length}`)}`}
             ${check(!!s.connections.apollo, 'Apollo connected', s.connections.apollo ? '' : 'Waiting for your manager', true)}
             ${check(!!s.connections.calendly, 'Calendly connected (tiger@msg91.com)', s.connections.calendly ? '' : 'For meetings booked', true)}
-            ${check(s.settings.researchOn, 'Daily research', s.settings.researchOn ? 'On' : 'Off: turn on in Settings', true)}
-            ${check(s.settings.autoRun, 'Automatic runs', s.settings.autoRun ? 'On' : 'Off: turn on in Settings', true)}
+            ${check(s.settings.researchOn && isOn(c), 'Daily research', !isOn(c) ? `Off while ${c.bot} is off` : s.settings.researchOn ? 'On' : 'Off: turn on in Settings', true)}
+            ${check(s.settings.autoRun && isOn(c), 'Automatic runs', !isOn(c) ? `Off while ${c.bot} is off` : s.settings.autoRun ? 'On' : 'Off: turn on in Settings', true)}
           </ul>
         </div>
         <div class="card">
@@ -270,7 +273,7 @@ app.get('/', async (req, res) => {
         <div class="grid g3">
           ${OWNERS.map((o, i) => `<div class="owner"><span class="avatar ${avatars[i]}">${esc(o.short[0])}</span><div><b>${esc(o.name)}</b><div class="muted small">${real.filter((r) => r.Owner === o.short).length} organisations</div></div></div>`).join('')}
         </div>
-      </div>`, { subtitle: `MSG91 Startup Program partner outreach in ${c.name}` })
+      </div>`, { subtitle: `MSG91 Startup Program partner outreach in ${c.the || ''}${c.name}` })
   )
 })
 
@@ -437,7 +440,7 @@ app.get('/leads', async (req, res) => {
   const body = err
     ? `<div class="banner paused">${icon('alerts')}<span>Could not read the sheet: ${esc(err)}</span></div>`
     : !rows.length
-      ? empty('leads', 'No organisations yet', `Research runs at 06:00 India time, Monday to Wednesday, and adds ${shareLeads(getState().settings.researchPerDay)[country().key]} organisations a day. They appear here and in the Partner Master tab.`)
+      ? empty('leads', 'No organisations yet', `Research runs at 06:00 India time, Monday to Wednesday, and adds ${leadsPerDay(country())} organisations a day${isOn(country()) ? '' : `, once ${country().bot} is on`}. They appear here and in the Partner Master tab.`)
       : `<div class="card"><table>
           <tr><th>ID</th><th>Organisation</th><th>Type</th><th>Tier</th><th>Owner</th><th>Stage</th><th>Next mail</th><th>Found</th></tr>
           ${rows.slice().reverse().map((r) => `<tr>
@@ -540,4 +543,7 @@ app.post('/api/picks', (req, res) => {
 
 
 const PORT = Number(process.env.PORT || 3300)
-app.listen(PORT, '0.0.0.0', () => console.log(`${APP_NAME} on http://localhost:${PORT}`))
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`${APP_NAME} on http://localhost:${PORT}`)
+  if (process.env.NODE_ENV === 'production') warm()
+})

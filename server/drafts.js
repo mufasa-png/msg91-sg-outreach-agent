@@ -6,7 +6,7 @@ import { raiseAlert } from './alerts.js'
 import { getState, OWNERS } from './store.js'
 import { channelOf } from './gmail.js'
 import { helloSigner } from './hello.js'
-import { todayIST, nextWorkingDay, orgName, firstName, isTrue, istStamp } from './util.js'
+import { todayIST, nextWorkingDay, orgName, firstName, isTrue, istStamp, indexBy, groupBy } from './util.js'
 
 // Only Mail 1 needs a person's approval, and only up to settings.mail1ApprovalUntil (the first live week).
 // Follow-ups, and Mail 1 after that date, are approved by the agent and go out in the next send window.
@@ -60,6 +60,8 @@ export async function makeDrafts({ mode }) {
   const [outreach, masterRows, contacts, mails] = await Promise.all([fresh('Outreach'), fresh('Partner Master'), fresh('Contacts'), fresh('Mails')])
   const master = Object.fromEntries(masterRows.map((m) => [m['Org ID'], m]))
   const have = new Set(mails.map((m) => m['Mail ID']))
+  const mailById = indexBy(mails, 'Mail ID')
+  const contactsOf = groupBy(contacts, (c) => c['Org ID'])
   const rows = []
   const blocked = []
 
@@ -72,8 +74,8 @@ export async function makeDrafts({ mode }) {
     const id = `${o['Org ID']}-M${step}`
     if (have.has(id) || !master[o['Org ID']]) continue
     have.add(id)
-    const mail1 = mails.find((m) => m['Mail ID'] === `${o['Org ID']}-M1`)
-    const d = buildDraft({ step, outreach: o, master: master[o['Org ID']], contacts: contacts.filter((c) => c['Org ID'] === o['Org ID']), mail1Subject: o['Mail 1 subject'] || mail1?.Subject })
+    const mail1 = mailById.get(`${o['Org ID']}-M1`)
+    const d = buildDraft({ step, outreach: o, master: master[o['Org ID']], contacts: contactsOf.get(o['Org ID']) || [], mail1Subject: o['Mail 1 subject'] || mail1?.Subject })
     if (d.error) { blocked.push(`${o['Org ID']} (${d.error})`); continue }
     if (d.gaps.length) blocked.push(`${id} needs ${d.gaps.join(', ')}`)
     const auto = !d.gaps.length && !needsApproval(step, st, today)

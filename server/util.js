@@ -65,6 +65,10 @@ const SHARED_DOMAINS = /^(?:(?:gmail|googlemail|hotmail|outlook|live|msn|yahoo|y
 export const companyDomain = (email) => { const d = String(email || '').toLowerCase().split('@')[1] || ''; return d && !SHARED_DOMAINS.test(d) ? d : '' }
 export const firstEmail = (s) => (String(s || '').match(EMAIL_RE) || [''])[0].toLowerCase()
 
+// Lookups by one column, built once, instead of searching the whole list for every row. The first row wins, as with find().
+export const indexBy = (rows, col) => { const m = new Map(); for (const r of rows) if (!m.has(r[col])) m.set(r[col], r); return m }
+export const groupBy = (rows, keyOf) => { const m = new Map(); for (const r of rows) { const k = keyOf(r); m.has(k) ? m.get(k).push(r) : m.set(k, [r]) } return m }
+
 export const isTrue = (v) => v === true || String(v).toUpperCase() === 'TRUE'
 export const shortHash = (s) => {
   let h = 2166136261
