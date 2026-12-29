@@ -50,7 +50,7 @@ jobs:
         run: echo "STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - name: "Round 1: count what is still needed"
-        if: env.SKIP != '1' && env.NEED != '0'
+        if: env.SKIP != '1' # NEED is not set yet, and GitHub counts an empty value as equal to '0'
         env:
           RESEARCH_TOKEN: ${{ secrets.RESEARCH_TOKEN }}
         run: node scripts/research-prompt.js 1

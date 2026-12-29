@@ -24,6 +24,19 @@ await ok('start times: waits until 05:45, runs when late, never on the wrong day
   assert.ok(ist('2026-12-31T05:00').stop) // Thursday
 })
 
+// GitHub compares loosely: an empty value counts as equal to '0'. On 29 Dec 2026 that made every round of a run skip itself.
+await ok('workflow: round 1 starts while nothing is set yet, and every step stops on SKIP or NEED=0', () => {
+  const steps = [...fs.readFileSync('.github/workflows/research.yml', 'utf8').matchAll(/- name: "(Round \d: [^"]+)"\r?\n\s+if: ([^#\r\n]+)/g)].map((m) => ({ name: m[1], rule: m[2].trim() }))
+  assert.equal(steps.length, 9)
+  const runs = (rule, env) => rule.split(' && ').every((part) => {
+    const [, key, value] = part.match(/^env\.(\w+) != '(\d)'$/)
+    return Number(env[key] ?? 0) !== Number(value)
+  })
+  assert.ok(runs(steps[0].rule, {}), 'round 1 must start')
+  for (const s of steps) { assert.ok(runs(s.rule, { NEED: '20' }), s.name); assert.ok(!runs(s.rule, { SKIP: '1' }), s.name) }
+  for (const s of steps.slice(1)) assert.ok(!runs(s.rule, { NEED: '0' }), s.name)
+})
+
 // ---------- rounds: the real scripts, in a copy of the folder, against a pretend app ----------
 async function daily({ rounds, want = 20, foundToday = 0, on = true, env = {} }) {
   const cwd = fs.mkdtempSync(path.join(dir, 'gh-'))
