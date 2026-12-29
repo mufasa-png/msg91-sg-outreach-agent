@@ -63,8 +63,8 @@ ok('no countries in the side menu', !/href="\/(sg|uk)"/.test(side) && !/href="\/
 const ukPages = ['/uk', '/uk/leads', '/uk/approvals', '/uk/meetings', '/uk/alerts']
 ok('UK shows no Singapore data', !/S0\d\d|mailcard|name="orgId"|class="card"><div class="card-head"><div><span class="pill/.test(ukPages.map((p) => got[p].text).join('')))
 ok('UK has the same menu as Singapore', ukPages.every((p) => ['', '/leads', '/approvals', '/meetings', '/alerts'].every((x) => got[p].text.includes(`href="/uk${x}"`))))
-ok('UK says it is off', got['/uk'].text.includes('UK Bot is off') && got['/settings/countries'].text.includes('Needs its sheet tabs first'))
-ok('UK cannot be turned on without its tabs', (await call('/settings/country', { key: 'uk', to: 'on' })).status === 400)
+ok('UK says it is off', got['/uk'].text.includes('UK Bot is off') && got['/settings/countries'].text.includes('Needs its research guide first'))
+ok('UK cannot be turned on without its research guide', (await call('/settings/country', { key: 'uk', to: 'on' })).status === 400)
 ok('UK changes are refused', (await call('/uk/approvals/act', { mailId: 'S001-M1', action: 'approve' })).status === 400)
 ok('Singapore forms post to Singapore', !/action="\/(approvals|alerts|leads)/.test(got['/sg/approvals'].text + got['/sg/alerts'].text + got['/sg/leads'].text))
 ok('old links open Singapore', (await call('/alerts?x=1')).to === '/sg/alerts?x=1' && (await call('/connections')).to === '/settings/connections')

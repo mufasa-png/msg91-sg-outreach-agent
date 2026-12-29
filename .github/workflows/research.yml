@@ -134,7 +134,6 @@ jobs:
           path: |
             research/out/batch-*.json
             research/out/progress.json
-            research/known.json
           if-no-files-found: ignore
           retention-days: 90
 

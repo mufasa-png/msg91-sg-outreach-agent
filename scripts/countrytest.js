@@ -10,6 +10,7 @@ const { viasocket } = await import('../server/viasocket.js')
 const { update } = await import('../server/store.js')
 const { COUNTRIES, countryOf, windowNow, windowIST, shareLeads } = await import('../server/countries.js')
 const { TAB_IDS, rows, fresh, addRows, updateRow, invalidate } = await import('../server/sheet.js')
+const { TABS } = await import('../server/sheet-schema.js')
 const { requestContext } = await import('../server/context.js')
 const { ingestBatch, knownOrgs } = await import('../server/research.js')
 const { rollUnapproved, sendDue } = await import('../server/send.js')
@@ -17,7 +18,7 @@ const { makeDrafts } = await import('../server/drafts.js')
 const { scoreTitle } = await import('../server/contacts.js')
 
 const [sg, uk] = COUNTRIES
-uk.tabs = { 'Partner Master': '9001', Outreach: '9002' } // pretend tabs
+uk.ready = true
 const setOn = (...on) => update((s) => { s.settings.countriesOn = on })
 update((s) => { for (const app of ['google-sheets', 'gmail']) s.connections[app] = { authId: '1', scriptId: 'pretend' }; s.picks.gmail.email = 'us@example.com' })
 globalThis.fetch = async () => { throw new Error('No network in this test') }
@@ -45,12 +46,15 @@ let n = 0
 const ok = async (name, fn) => { await fn(); n++; console.log('ok', name) }
 
 setOn('sg', 'uk')
-await ok('each batch goes to its own tab, with its own IDs and equal owners', async () => {
+await ok('both countries share one tab, each with its own name, IDs and equal owners', async () => {
   await ingestBatch({ leads: [lead('Sing One', 'https://one.sg'), lead('Sing Two', 'https://two.sg')] }, sg)
   await ingestBatch({ leads: ['a', 'b', 'c'].map((x) => lead('Brit ' + x, `https://${x}.co.uk`)) }, uk)
-  assert.deepEqual(sheet[TAB_IDS['Partner Master']].map((r) => r['Org ID']), ['S001', 'S002'])
-  assert.deepEqual(sheet['9001'].map((r) => [r['Org ID'], r.Country, r.Owner]), [['UK001', 'United Kingdom', 'Shristi'], ['UK002', 'United Kingdom', 'Divyansh'], ['UK003', 'United Kingdom', 'Aditi']])
-  assert.equal(sheet['9002'].length, 3)
+  const all = sheet[TAB_IDS['Partner Master']]
+  assert.deepEqual(all.map((r) => r['Org ID']), ['S001', 'S002', 'UK001', 'UK002', 'UK003'])
+  assert.deepEqual(sheet[TAB_IDS.Outreach].map((r) => r.Country), ['Singapore', 'Singapore', ...Array(3).fill('United Kingdom')])
+  assert.deepEqual(all.slice(2).map((r) => [r['Org ID'], r.Country, r.Owner]), [['UK001', 'United Kingdom', 'Shristi'], ['UK002', 'United Kingdom', 'Divyansh'], ['UK003', 'United Kingdom', 'Aditi']])
+  assert.equal(all[0].Source, 'https://a.example/y ; https://a.example/x')
+  for (const tab of ['Partner Master', 'Outreach']) for (const k of Object.keys(sheet[TAB_IDS[tab]][0])) assert.ok(k === '_rowNumber' || TABS.find((t) => t.name === tab).columns.includes(k), `${tab} has no column ${k}`)
   assert.equal((await knownOrgs(uk)).count, 3)
 })
 await ok('a page shows one country, a job sees every country that is on', async () => {
@@ -59,10 +63,10 @@ await ok('a page shows one country, a job sees every country that is on', async 
   assert.equal((await fresh('Outreach')).length, 5)
   setOn('sg'); assert.equal((await fresh('Outreach')).length, 2); setOn('sg', 'uk')
 })
-await ok('a change goes to the right tab', async () => {
+await ok('a change goes to the right row', async () => {
   const r = (await fresh('Outreach')).find((x) => x['Org ID'] === 'UK001')
   await updateRow('Outreach', r._rowNumber, { 'Stage Note': 'uk only' })
-  assert.equal(sheet['9002'][0]['Stage Note'], 'uk only')
+  assert.equal(sheet[TAB_IDS.Outreach][2]['Stage Note'], 'uk only')
   assert.equal(sheet[TAB_IDS.Outreach][0]['Stage Note'], undefined)
 })
 await ok('shared tabs are split by Org ID; a problem without one shows under Singapore', async () => {
@@ -117,8 +121,8 @@ await ok('pages share one read, use the saved copy, and show a change at once', 
   t = performance.now(); await on('sg', () => fresh('Mails')); assert.ok(performance.now() - t > 5, 'a job must read again')
   slow = 0
 })
-await ok('a country without tabs needs no reads at all', async () => {
-  await new Promise((r) => setTimeout(r, 100)); invalidate(); uk.tabs = null; reads = 0
+await ok('a country that is not ready needs no reads at all', async () => {
+  await new Promise((r) => setTimeout(r, 100)); invalidate(); uk.ready = false; reads = 0
   for (const t of ['Partner Master', 'Outreach', 'Mails', 'Alerts', 'Meetings', 'Contacts']) assert.deepEqual(await on('uk', () => rows(t)), [])
   assert.equal(reads, 0)
   await assert.rejects(ingestBatch({ leads: [] }, uk), /off/)

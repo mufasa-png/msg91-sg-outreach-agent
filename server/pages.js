@@ -15,6 +15,8 @@ import { isOn, windowIST } from './countries.js'
 export const whoSelect = () => who() ? '' : `<select name="who" required><option value="">Your name…</option>${WHO.map((n) => `<option>${n}</option>`).join('')}</select>`
 const tierPill = (t) => `<span class="pill ${t === 'High' ? 'on' : t === 'Medium' ? 'warn' : t === 'Drop' ? 'off' : 'blue'}">${esc(t || '?')}</span>`
 const fail = (res, msg) => res.status(400).send(layout('Not done', `<div class="banner paused">${icon('alerts')}<span>${esc(msg)}</span><a href="javascript:history.back()">Back</a></div>`))
+const firstUrl = (s) => String(s || '').match(/https?:\/\/[^\s;]+/)?.[0]
+const GMAIL_LINK = /\s*(https:\/\/mail\.google\.com\/\S+)\s*$/ // a reply alert ends with the address of its mail
 const blank = (v) => !String(v ?? '').trim()
 
 export function mountPages(app) {
@@ -38,7 +40,7 @@ export function mountPages(app) {
           <div>${tierPill(org['Fit Tier'])} ${st.testMode ? '<span class="pill warn">Test mode</span>' : ''}</div></div>
         ${m.Step === 'Mail 1' ? `<details class="small"><summary>Research behind this lead</summary>
           <p>${esc(org['Fit Reason'])}</p><p><b>Audience:</b> ${esc(org['Target audience'])}<br><b>Detail:</b> ${esc(org['Programme detail'])}
-          ${org['Detail source URL'] ? ` · <a href="${esc(org['Detail source URL'])}" target="_blank" rel="noopener">source</a>` : ''}</p></details>` : ''}
+          ${firstUrl(org.Source) ? ` · <a href="${esc(firstUrl(org.Source))}" target="_blank" rel="noopener">source</a>` : ''}</p></details>` : ''}
         <table class="kv"><tr><td>To</td><td>${esc(m.To)}${st.testMode ? ` <span class="muted small">(test: goes to ${esc(st.testInboxes[ownerByShort(m.Sender)?.key] || '?')})</span>` : ''}</td></tr>
           <tr><td>Cc</td><td>${esc(m.Cc) || '<span class="muted">none</span>'}${st.testMode && m.Cc ? ' <span class="muted small">(dropped in test mode)</span>' : ''}</td></tr></table>
         ${blocked ? `<div class="banner paused">${icon('alerts')}<span>${esc(m.Error)}</span></div>` : ''}
@@ -159,7 +161,7 @@ export function mountPages(app) {
     const card = (a, handled) => `<div class="card">
       <div class="card-head"><div>${pill(a.Type)} <b>${esc(a['Org ID'] || 'Agent')}</b>${(() => { const l = leadById.get(a['Org ID']); return l ? ` ${esc(orgName(l.Organisation))} · ${esc(l.Owner)}` : '' })()} <span class="muted small">${esc(a.From)} · ${esc(a['Received at'])}</span></div>
         ${handled ? `<span class="muted small">Handled by ${esc(a['Handled by'])} · ${esc(a['Handled at'])}</span>` : ''}</div>
-      <p>${esc(a.Summary)}</p>${/^https:\/\/mail\.google\.com\//.test(a['Hello link'] || '') ? `<p class="small"><a href="${esc(a['Hello link'])}" target="_blank" rel="noopener">Open in Gmail</a> <span class="muted">(works for the connected account)</span></p>` : ''}${handled ? '' : templates(a)}
+      <p>${esc(String(a.Summary || '').replace(GMAIL_LINK, ''))}</p>${GMAIL_LINK.test(a.Summary || '') ? `<p class="small"><a href="${esc(a.Summary.match(GMAIL_LINK)[1])}" target="_blank" rel="noopener">Open in Gmail</a> <span class="muted">(works for the connected account)</span></p>` : ''}${handled ? '' : templates(a)}
       ${!handled && a.Type === POSSIBLE ? `<p class="small">Follow-ups to this lead are <b>paused</b> until you answer.</p><form method="post" action="${at('/alerts/possible')}" class="form-row"><input type="hidden" name="id" value="${esc(a['Alert ID'])}">${whoSelect()}<button name="reply" value="yes">Yes, it's a reply</button><button class="ghost" name="reply" value="no">Not a reply</button></form>` : ''}
       ${handled || a.Type === POSSIBLE ? '' : `<form method="post" action="${at('/alerts/handled')}" class="form-row"><input type="hidden" name="id" value="${esc(a['Alert ID'])}">${whoSelect()}<button class="ghost">Mark handled</button></form>`}</div>`
     const body = (open.length ? open.map((a) => card(a, false)).join('') : empty('alerts', 'No open alerts', 'Replies are checked every 15 minutes. A reply stops the follow-ups and shows here with the lead it belongs to. A mail that may be a reply pauses them until you confirm.'))

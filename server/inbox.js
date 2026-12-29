@@ -143,7 +143,7 @@ export async function searchLeads(leads, seen, ctx, ch = GMAIL) {
           : exact ? 'From a person we mailed for more than one lead'
           : p.domains.some((d) => m.email.endsWith('@' + d) || m.email.endsWith('.' + d)) ? 'From the same company as the people we mailed'
           : 'Unknown sender, but the subject is ours'
-        await raiseAlert({ id, orgId, type: POSSIBLE, from: m.email, summary: `${why}. Subject: ${m.subject || '(none)'}. ${text.slice(0, 200)}`, helloLink: link })
+        await raiseAlert({ id, orgId, type: POSSIBLE, from: m.email, summary: `${why}. Subject: ${m.subject || '(none)'}. ${text.slice(0, 200)}`, link })
         seen.add(id)
         done.push({ orgId, type: POSSIBLE })
       }

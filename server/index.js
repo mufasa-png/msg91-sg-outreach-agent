@@ -242,7 +242,7 @@ app.get('/', async (req, res) => {
           <div class="card-head"><h2>Setup</h2>${isOn(c) ? '<span class="pill blue">Go-live Mon 4 Jan</span>' : '<span class="pill off">Off</span>'}</div>
           <ul class="checks">
             ${check(!!s.connections['google-sheets'], 'Google Sheets connected', '')}
-            ${check(!!process.env.SPREADSHEET_ID && !!c.tabs, 'Pipeline sheet created', !c.tabs ? `Its ${c.name} tabs are not made yet` : process.env.SPREADSHEET_ID ? `<a href="https://docs.google.com/spreadsheets/d/${esc(process.env.SPREADSHEET_ID)}" target="_blank" rel="noopener">Open</a>` : '')}
+            ${check(!!process.env.SPREADSHEET_ID, 'Pipeline sheet created', process.env.SPREADSHEET_ID ? `<a href="https://docs.google.com/spreadsheets/d/${esc(process.env.SPREADSHEET_ID)}" target="_blank" rel="noopener">Open</a>` : '')}
             ${viaGmail ? `${check(!!s.connections.gmail, 'Gmail connected', s.connections.gmail ? esc(s.picks.gmail.email || '') : 'Waiting for your manager', true)}
             ${check(!!s.settings.gmailSignName, 'Gmail signature set', s.settings.gmailSignName ? esc(s.settings.gmailSignName) : 'Settings, after connecting Gmail', true)}`
             : `${check(!!s.connections.msg91 || helloStatus().connected, 'MSG91 Hello connected', helloStatus().needsSignIn ? 'Signed out: connect again' : '', true)}

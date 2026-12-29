@@ -11,6 +11,7 @@ import { searchLeads, pausedLeads, GMAIL, HELLO } from './inbox.js'
 import { ownerByShort, signBody } from './drafts.js'
 import { todayIST, istStamp, nextWorkingDay, followUpDate, isWorkingDay, isTrue, sleep, indexBy } from './util.js'
 import { countriesOn, countryOf } from './countries.js'
+import { holdTaken, otherOutreachOn } from './other-outreach.js'
 
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -60,7 +61,14 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false, countrie
   const blocked = async (via) => (blockedBy[via] ??= via === 'gmail' ? await gmailBlocked(st) : await helloBlocked())
   const why = await blocked(main)
 
-  const [mails, outreach, alerts] = await Promise.all([fresh('Mails'), fresh('Outreach'), fresh('Alerts')])
+  // Another team may have mailed one of these organisations since: look once more before any first mail. If its list cannot
+  // be read, first mails wait and follow-ups still go.
+  let firstMailsWait = ''
+  let mails = await fresh('Mails')
+  if (otherOutreachOn() && mails.some((m) => m.Status === 'Approved' && m.Step === 'Mail 1' && m['Due date'] <= today && countries.includes(countryOf(m['Org ID'])))) {
+    try { if (await holdTaken()) mails = await fresh('Mails') } catch (e) { firstMailsWait = `First mails wait: the other team's list could not be read (${e.message})` }
+  }
+  const [outreach, alerts] = await Promise.all([fresh('Outreach'), fresh('Alerts')])
   const paused = pausedLeads(alerts)
   const sentToday = mails.filter((m) => m.Status === 'Sent' && String(m['Sent at']).startsWith(today)).length
   const leadById = indexBy(outreach, 'Org ID')
@@ -69,7 +77,7 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false, countrie
     .sort((a, b) => a['Due date'].localeCompare(b['Due date']) || a.Step.localeCompare(b.Step))
   let sent = 0
   const notes = []
-  const waits = new Set(why ? [why] : [])
+  const waits = new Set([why, firstMailsWait].filter(Boolean))
 
   for (const m of due) {
     if (sent >= max) break
@@ -78,6 +86,7 @@ export async function sendDue({ max = 3, gapMs = 90_000, force = false, countrie
     // Sent earlier but the sheet could not be updated: finish the record, never send twice.
     const unrecorded = getState().unrecorded[m['Mail ID']]
     if (unrecorded && o) { await record(m, o, step, unrecorded, st, today); continue }
+    if (step === 1 && firstMailsWait) continue
     if (sentToday + sent >= cap) { notes.push(`daily cap of ${cap} reached`); break }
     if (!o || isTrue(o['Do not contact']) || STOPPED.includes(o['Org Stage'])) {
       await updateRow('Mails', m._rowNumber, { Status: 'Skipped', Error: 'Lead stopped before sending' })

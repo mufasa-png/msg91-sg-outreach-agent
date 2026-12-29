@@ -1,129 +1,49 @@
-# Singapore sheet: tabs and columns (DRAFT, waiting for approval)
+# The pipeline sheet: tabs and columns
 
-File name: **MSG91 Singapore Partner Pipeline**, a new spreadsheet. The UAE sheet is not touched.
-Based on the UAE sheet (Partner Master A-L, and the 15 Dec owner-tab layout and values), plus the fields the agent needs.
+All countries share these tabs. The Country column (and the start of the Org ID: S = Singapore, UK = United Kingdom) says which country a row belongs to. The same layout is in server/sheet-schema.js. Agreed on 29 Dec 2026.
 
-## 1. Partner Master: one row per organisation (written by research)
+## Partner Master (14)
 
-| Col | Header | Filled by |
-|---|---|---|
-| A | Org ID (S001, S002, ...) | research |
-| B | Organisation | research |
-| C | Programme / unit | research |
-| D | Type (same 12 values as UAE) | research |
-| E | Country | research |
-| F | City | research |
-| G | Website | research |
-| H | Fit Tier (High / Medium / Low / Drop) | research |
-| I | Fit Reason | research |
-| J | Public email / contact form | research |
-| K | Source | research |
-| L | Owner (Shristi / Divyansh / Aditi, round robin) | app |
-| M | Target audience (for Mail 1) | research |
-| N | Programme detail (the one specific line in Mail 1) | research |
-| O | Detail source URL | research |
-| P | Found on (date) | research |
+One row per organisation, written by research. Source: the page behind the Mail 1 detail comes first.
 
-## 2. Outreach: one row per organisation (the pipeline; app + owners)
+Org ID | Organisation | Programme / unit | Type | Country | Website | Fit Tier | Fit Reason | Public email / contact form | Source | Owner | Target audience | Programme detail | Found on
 
-Uses the UAE owner-tab fields and values (15 Dec layout), plus the agent's fields.
+## Outreach (20)
 
-| Col | Header | Values / who |
-|---|---|---|
-| A | Org ID | app |
-| B | Organisation | app |
-| C | Owner | app |
-| D | Org Stage | New / In outreach / In conversation / Won / Lost / Rejected (UAE values) |
-| E | Stage Note | owners |
-| F | Hello link | app (after Mail 1) |
-| G | Email Id's | app: `email (Name, Title)`, one per line, To first |
-| H | LinkedIn | app / owners |
-| I | Follow-ups sent | Not sent / First email sent / Follow-up 1-4 (UAE values) |
-| J | Meeting booked | owners (checkbox) |
-| K | Meeting date | owners |
-| L | Sign Up link | owners |
-| M | Listing link | owners |
-| N | GTM link | owners |
-| O | Next mail | app: Mail 1-5 or none |
-| P | Next mail date | app |
-| Q | Hold until | app (out-of-office return date) |
-| R | Do not contact | app / owners (checkbox) |
-| S | Hello chat ID | app |
-| T | Last message ID | app (follow-ups reply to it) |
-| U | Mail 1 subject | app |
-| V | Last update | app |
+The pipeline, one row per organisation. Owners edit Org Stage, Stage Note, Hello link, Listing link and GTM link. Meeting date is the day the meeting takes place, not the day it was booked. Hello chat ID, Last message ID, Mail 1 subject and Gmail thread ID are for the bot and can be hidden.
 
-Columns S-V are for the agent. They can be hidden.
+Org ID | Organisation | Country | Owner | Org Stage | Stage Note | Hello link | Follow-ups sent | Meeting date | Listing link | GTM link | Next mail | Next mail date | Hold until | Do not contact | Hello chat ID | Last message ID | Mail 1 subject | Last update | Gmail thread ID
 
-## 3. Mails: one row per mail (drafts, approvals, sends)
+## Mails (16)
 
-| Col | Header |
-|---|---|
-| A | Mail ID |
-| B | Org ID |
-| C | Step (1-5) |
-| D | Sender (owner) |
-| E | To |
-| F | Cc |
-| G | Subject |
-| H | Body |
-| I | Status: Draft / Approved / Rejected / Sent / Failed / Skipped |
-| J | Due date |
-| K | Approved by |
-| L | Approved at |
-| M | Sent at |
-| N | Test mode (Yes / No) |
-| O | Sent to (the real address used: the test inbox in test mode) |
-| P | Error |
+One row per mail: draft, approval and send.
 
-## 4. Contacts: one row per person
+Mail ID | Org ID | Step | Sender | To | Cc | Subject | Body | Status | Due date | Approved by | Approved at | Sent at | Test mode | Sent to | Error
 
-| Col | Header |
-|---|---|
-| A | Org ID |
-| B | Name |
-| C | Title |
-| D | Email |
-| E | Role: To / Cc / Senior Cc |
-| F | LinkedIn |
-| G | Source: Apollo / Public |
-| H | Email status: verified / catch-all / bounced / left |
-| I | Found on |
-| J | Apollo credits used |
+## Contacts (9)
 
-## 5. Alerts: replies and problems
+One row per person, with email and LinkedIn.
 
-| Col | Header |
-|---|---|
-| A | Alert ID |
-| B | Org ID |
-| C | Type: Reply / Out of office / Bounce / Unsubscribe / Referral / Failure |
-| D | From |
-| E | Short summary (no full mail text) |
-| F | Hello link |
-| G | Received at |
-| H | Handled by |
-| I | Handled at |
+Org ID | Name | Title | Email | Role | LinkedIn | Source | Email status | Found on
 
-## 6. Runs: the log
+## Alerts (8)
 
-| Col | Header |
-|---|---|
-| A | Run ID |
-| B | Type: Research / Contacts / Drafts / Send / Replies |
-| C | Started |
-| D | Finished |
-| E | Result: OK / Failed |
-| F | Count |
-| G | Apollo credits |
-| H | Error |
+Replies and problems. A Gmail reply ends with the address of its mail.
 
-## 7. Owner tabs: Shristi, Divyansh, Aditi (view only)
+Alert ID | Org ID | Type | From | Summary | Received at | Handled by | Handled at
 
-Each owner's rows from Outreach, filled by a formula. Owners edit in the app or in the Outreach tab. Formula views can't be typed into.
+## Runs (8)
 
-## 8. Lists + Legend
+The log. Apollo credits per run are counted here.
 
-Dropdown values (Type, Tier, Stage, Follow-ups sent, Owner) and a short guide, as in the UAE sheet.
+Run ID | Type | Started | Finished | Result | Count | Apollo credits | Error
 
-Dashboard: later, once there is data.
+## Meetings (11)
+
+Discovery Calls from Calendly that match a lead.
+
+Meeting ID | Org ID | Organisation | Owner | Booked by | Booked email | Meeting time (IST) | Status | Join link | Matched by | Last update
+
+## Lists and Legend
+
+The dropdown values and a short guide. To see one owner or one country in Outreach: Data, Filter views.

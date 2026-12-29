@@ -5,7 +5,8 @@ import { addAudit, getState, update, OWNERS } from './store.js'
 import { LISTS } from './sheet-schema.js'
 import { istNow, todayIST } from './util.js'
 import { raiseAlert } from './alerts.js'
-import { COUNTRIES, isOn, leadsPerDay } from './countries.js'
+import { COUNTRIES, isOn, leadsPerDay, countryOf } from './countries.js'
+import { otherOutreach } from './other-outreach.js'
 
 const REPO = 'mufasa-png/msg91-sg-outreach-agent'
 
@@ -50,16 +51,21 @@ export async function startResearch() {
   }
 }
 
-// What research must avoid: every organisation already in the sheet, dropped ones included.
+const masterOf = async (c) => (await readRows('Partner Master')).filter((r) => countryOf(r['Org ID']) === c)
+// The other team's list, or null when it cannot be read now: contacts and sending check it again, and those wait for it.
+const others = () => otherOutreach().catch((e) => { console.error('other outreach list:', e.message); return null })
+
+// What research must avoid: every organisation already in the sheet, dropped ones included, and those another team already mails.
 export async function knownOrgs(c = COUNTRIES[0]) {
-  const rows = c.tabs ? await readRows('Partner Master', c) : []
+  const [rows, other] = c.ready ? await Promise.all([masterOf(c), others()]) : [[], null]
   return {
     count: rows.length,
     on: getState().settings.researchOn && isOn(c), // Settings, Daily research: a scheduled run stops itself when this is false
     want: leadsPerDay(c), // new leads a day for this country; GitHub keeps researching until this many are accepted
     // How many organisations today's research already added: GitHub's later starts skip themselves when this is above 0.
     foundToday: rows.filter((r) => String(r['Found on'] || '').slice(0, 10) === today()).length,
-    orgs: rows.map((r) => ({ id: r['Org ID'], name: r.Organisation, website: r.Website, tier: r['Fit Tier'] }))
+    orgs: [...rows.map((r) => ({ id: r['Org ID'], name: r.Organisation, website: r.Website, tier: r['Fit Tier'] })),
+      ...(other?.list || []).map((x) => ({ id: '-', name: x.name, website: x.website, tier: 'Taken' }))]
   }
 }
 
@@ -90,7 +96,7 @@ export async function ingestBatch(body, c = COUNTRIES[0]) {
   if (!isOn(c)) throw new Error(`${c.bot} is off`)
   const startedAt = body.startedAt || new Date().toISOString()
   const leads = Array.isArray(body.leads) ? body.leads : []
-  const master = await readRows('Partner Master', c)
+  const [master, other] = await Promise.all([masterOf(c), others()])
   const seen = new Set(master.flatMap((r) => [norm(r.Organisation), domain(r.Website)]).filter(Boolean))
 
   let nextNum = 1 + Math.max(0, ...master.map((r) => Number(String(r['Org ID'] || '').replace(/\D/g, '')) || 0))
@@ -103,6 +109,8 @@ export async function ingestBatch(body, c = COUNTRIES[0]) {
   const ordered = [...leads].sort((a, b) => LISTS['Fit Tier'].indexOf(a.fitTier) - LISTS['Fit Tier'].indexOf(b.fitTier))
   for (const lead of ordered) {
     const { why, sources, tier, keys } = check(lead, seen)
+    const taken = other?.find({ name: lead.organisation, website: lead.website })
+    if (taken) why.push(`already contacted by the other team (${taken.name})`)
     if (why.length) { rejected.push({ organisation: lead.organisation || '(none)', why }); continue }
     keys.forEach((k) => seen.add(k))
     const id = `${c.idPrefix}${String(nextNum++).padStart(3, '0')}`
@@ -117,22 +125,21 @@ export async function ingestBatch(body, c = COUNTRIES[0]) {
     'Programme / unit': lead.programme || '',
     Type: lead.type,
     Country: c.name,
-    City: lead.city || c.name,
     Website: lead.website || 'not confirmed',
     'Fit Tier': tier,
     'Fit Reason': lead.fitReason || '',
     'Public email / contact form': lead.publicContact || 'None found',
-    Source: sources.join(' ; '),
+    Source: [...new Set([lead.detailSourceUrl, ...sources].filter(isUrl))].join(' ; '), // the page behind the Mail 1 detail comes first
     Owner: owner,
     'Target audience': lead.targetAudience || '',
     'Programme detail': lead.programmeDetail || '',
-    'Detail source URL': lead.detailSourceUrl || '',
     'Found on': day
   })))
   const real = accepted.filter((a) => a.tier !== 'Drop')
   await addRows('Outreach', real.map(({ id, owner, lead }) => ({
     'Org ID': id,
     Organisation: lead.organisation,
+    Country: c.name,
     Owner: owner,
     'Org Stage': 'New',
     'Follow-ups sent': 'Not sent',

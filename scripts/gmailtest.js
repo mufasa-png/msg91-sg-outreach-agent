@@ -96,7 +96,7 @@ await ok('a reply is found once, stops the follow-ups and alerts; our own messag
   incoming({ plainBody: 'Sounds good, Tuesday works.\n\nOn Wed, 23 Dec 2026 at 11:40, Manager <manager@example.com> wrote:\n> Hi Alex, contact us or unsubscribe' })
   assert.equal((await checkReplies()).count, 1)
   assert.deepEqual([lead()['Org Stage'], lead()['Next mail']], ['In conversation', 'None'])
-  assert.deepEqual([db.Alerts[0].Type, db.Alerts[0].From, db.Alerts[0].Summary], ['Reply', 'alex@acme.sg', 'Re: Hello: Sounds good, Tuesday works.'])
+  assert.deepEqual([db.Alerts[0].Type, db.Alerts[0].From, db.Alerts[0].Summary], ['Reply', 'alex@acme.sg', 'Re: Hello: Sounds good, Tuesday works.\nhttps://mail.google.com/mail/u/0/#all/t1'])
   assert.equal((await checkReplies()).count, 0)
   assert.equal(db.Alerts.length, 1)
 })

@@ -1,10 +1,10 @@
-// One-time: creates "MSG91 Singapore Partner Pipeline" with the approved tabs and columns
+// One-time: creates "MSG91 Partner Pipeline" with the approved tabs and columns
 // through viaSocket's Google Sheets actions. Run: node --env-file=.env scripts/setup-sheet.js
 // Refuses to run when SPREADSHEET_ID is already set, so it never makes a second sheet.
 import fs from 'node:fs'
 import { viasocket } from '../server/viasocket.js'
 import { getState } from '../server/store.js'
-import { TABS, OWNER_TABS, LISTS, LEGEND } from '../server/sheet-schema.js'
+import { TABS, LISTS, LEGEND } from '../server/sheet-schema.js'
 
 if (process.env.SPREADSHEET_ID) {
   console.error('SPREADSHEET_ID is already set; not creating another sheet.')
@@ -15,7 +15,7 @@ if (!conn) throw new Error('Google Sheets is not connected.')
 const run = (key, version, input) => viasocket.runAction(conn.scriptId, key, input, { version })
 const log = (m) => console.log('✓', m)
 
-const created = await run('Create_a_Spreadsheet', 'v6', { spreadsheet_title: 'MSG91 Singapore Partner Pipeline' })
+const created = await run('Create_a_Spreadsheet', 'v6', { spreadsheet_title: 'MSG91 Partner Pipeline' })
 const id = created.spreadsheetId || created.spreadsheet_id || created.id || created.data?.spreadsheetId
 if (!id) throw new Error('No spreadsheet id in: ' + JSON.stringify(Object.keys(created)))
 fs.appendFileSync('.env', `SPREADSHEET_ID=${id}\n`)
@@ -39,13 +39,6 @@ for (const tab of rest) {
   await run('Create_Subsheet', 'v6', { spreadsheet_Id: id, sheet_title: tab.name })
   await write(tab.name, 'A1', [tab.columns])
   log(tab.name)
-}
-
-const outreach = TABS.find((t) => t.name === 'Outreach')
-for (const owner of OWNER_TABS) {
-  await run('Create_Subsheet', 'v6', { spreadsheet_Id: id, sheet_title: owner })
-  await write(owner, 'A1', [outreach.columns, [`=IFERROR(FILTER(Outreach!A2:V, Outreach!C2:C="${owner}"), "")`]])
-  log(`${owner} (view only)`)
 }
 
 await run('Create_Subsheet', 'v6', { spreadsheet_Id: id, sheet_title: 'Lists' })

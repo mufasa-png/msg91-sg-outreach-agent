@@ -4,7 +4,7 @@ You are researching partner organisations for the MSG91 Startup Program in Singa
 
 ## Read first
 1. `LEAD-FINDING-PLAYBOOK.md`: who qualifies, the tiers, where to look, what to record. Follow it exactly.
-2. `research/known.json`: every organisation already in the sheet (dropped ones too). Never return any of them, under any name or domain.
+2. `research/known.json`: every organisation already in the sheet (dropped ones too), and those another team already contacts (tier "Taken"). Never return any of them, under any name or domain.
 
 ## Task
 Today is {{TODAY}}. Find **{{COUNT}} new organisations** in Singapore that qualify (Fit Tier High, Medium or Low). Aim for a mix of types in the batch, as the playbook says.
@@ -31,7 +31,6 @@ Write exactly one file: `research/out/batch.json`. Nothing else. Its content is 
       "organisation": "Official name (short name)",
       "programme": "The specific programme or unit that holds the startups",
       "type": "One of: Incubator, Accelerator, Government programme, Free zone / Business park, Startup platform, University, Venture studio, VC, Corporate VC, Angel network, Co-working, Other",
-      "city": "Singapore",
       "website": "https://...",
       "fitTier": "High | Medium | Low | Drop",
       "fitReason": "2 to 4 sentences: size, perks programme and who is on it, recent activity with a date, the angle for MSG91. Start with 'Weak fit:' for a weak Low. For Drop, the reason.",

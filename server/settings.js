@@ -49,7 +49,7 @@ function general() {
 
 function countries() {
   const st = getState().settings
-  const onSwitch = (c) => !c.tabs ? '<span class="muted small">Needs its sheet tabs first</span>'
+  const onSwitch = (c) => !c.ready ? '<span class="muted small">Needs its research guide first</span>'
     : `<form method="post" action="/settings/country" class="form-row" style="margin:0"><input type="hidden" name="key" value="${c.key}">${whoSelect()}<button class="${isOn(c) ? 'danger' : ''}" name="to" value="${isOn(c) ? 'off' : 'on'}">${isOn(c) ? 'Turn off' : 'Turn on'}</button></form>`
   return `<div class="card"><div class="card-head"><h2>Countries</h2><span class="muted small">${st.researchPerDay} leads a day, divided equally between the countries that are on</span></div>
     <div class="scroll"><table><thead><tr><th>Country</th><th>Status</th><th>Leads a day</th><th>Mails go out (India time)</th><th>Local time</th><th>No mails on</th><th></th></tr></thead>
@@ -107,7 +107,7 @@ export function mountSettings(app, { connectionsBody }) {
   post('/settings/country', ({ key, to }, who) => {
     const c = countryByKey(key)
     if (!c || !['on', 'off'].includes(to)) return 'Pick a country, and on or off.'
-    if (to === 'on' && !c.tabs) return `${c.name} needs its sheet tabs before it can be turned on.`
+    if (to === 'on' && !c.ready) return `${c.name} needs its research guide before it can be turned on.`
     update((s) => { s.settings.countriesOn = COUNTRIES.map((x) => x.key).filter((k) => (k === key ? to === 'on' : s.settings.countriesOn.includes(k))) })
     addAudit(who, `${c.bot} ${to === 'on' ? 'ON' : 'OFF'}`)
   }, '/settings/countries')

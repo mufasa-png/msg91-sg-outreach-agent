@@ -48,12 +48,12 @@ export async function applyReply({ o, id, from, subject, text, link = '' }, { co
 
   if (type === 'Out of office') {
     await updateRow('Outreach', o._rowNumber, { 'Hold until': returnDate(text, today), 'Stage Note': o['Org Stage'] === 'In conversation' ? undefined : `Out of office until about ${returnDate(text, today)}`, 'Last update': now })
-    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link }) // recorded, not urgent
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, link }) // recorded, not urgent
   } else if (type === 'Bounce') {
     const bad = [...text.matchAll(new RegExp(EMAIL_RE, 'g'))].map((x) => x[0].toLowerCase()).filter((e) => byEmail.has(e))
     for (const c of contacts.filter((c) => bad.includes(c.Email.toLowerCase()))) await updateRow('Contacts', c._rowNumber, { 'Email status': 'bounced' })
     await updateRow('Outreach', o._rowNumber, { 'Next mail': 'None', 'Stage Note': `Bounced${bad.length ? ': ' + bad.join(', ') : ''}. Needs a new contact.`, 'Last update': now })
-    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link })
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, link })
     const bouncesToday = (await fresh('Alerts')).filter((a) => a.Type === 'Bounce' && String(a['Received at']).startsWith(today)).length
     if (bouncesToday >= 3 && !getState().settings.pauseAllSending) {
       update((st) => { st.settings.pauseAllSending = true })
@@ -63,13 +63,13 @@ export async function applyReply({ o, id, from, subject, text, link = '' }, { co
   } else if (type === 'Unsubscribe') {
     await updateRow('Outreach', o._rowNumber, { 'Org Stage': 'Lost', 'Next mail': 'None', 'Stage Note': 'Asked not to be contacted', 'Last update': now })
     await updateRow('Outreach', o._rowNumber, { 'Do not contact': 'TRUE' }, { raw: false })
-    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link })
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, link })
   } else if (o['Org Stage'] === 'Lost') {
-    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link }) // already asked not to be contacted
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, link }) // already asked not to be contacted
   } else {
     // Reply or Referral: the sequence stops and a person takes over.
     await updateRow('Outreach', o._rowNumber, { 'Org Stage': 'In conversation', 'Next mail': 'None', 'Stage Note': type === 'Referral' ? 'Pointed to someone else' : 'Replied', 'Last update': now })
-    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, helloLink: link })
+    await raiseAlert({ id, orgId: o['Org ID'], type, from, summary, link })
   }
   // Keep the row in memory in step, for the next message of the same thread.
   if (type === 'Unsubscribe') o['Org Stage'] = 'Lost'

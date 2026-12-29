@@ -6,6 +6,7 @@ import { raiseAlert } from './alerts.js'
 import { getState } from './store.js'
 import { todayIST, istNow, addDays, domainOf, firstEmail, PERSONAL, isTrue, groupBy } from './util.js'
 import { COUNTRIES, countryOf } from './countries.js'
+import { holdTaken } from './other-outreach.js'
 
 const STOPPED = ['In conversation', 'Won', 'Lost', 'Rejected']
 
@@ -155,7 +156,7 @@ async function contactsForLead(master, budget) {
     ;(got.otherCompany ? later : out).push({
       'Org ID': orgId, Name: got.name, Title: got.title + (got.based && !inCountry(got.based, place) ? ` (based in ${got.based})` : ''),
       Email: got.email, Role: 'Cc', LinkedIn: got.linkedin, Source: 'Apollo',
-      'Email status': got.status, 'Found on': todayIST(), 'Apollo credits used': 1
+      'Email status': got.status, 'Found on': todayIST()
     })
     if (got.otherCompany) notes.push(`${got.name}: email at another domain, kept as a last resort`)
   }
@@ -166,7 +167,7 @@ async function contactsForLead(master, budget) {
   if (!out.length) {
     const pub = firstEmail(master['Public email / contact form'])
     if (pub && !PERSONAL.test(pub)) {
-      out.push({ 'Org ID': orgId, Name: '', Title: 'Public inbox', Email: pub, Role: 'To', LinkedIn: '', Source: 'Public', 'Email status': '', 'Found on': todayIST(), 'Apollo credits used': 0 })
+      out.push({ 'Org ID': orgId, Name: '', Title: 'Public inbox', Email: pub, Role: 'To', LinkedIn: '', Source: 'Public', 'Email status': '', 'Found on': todayIST() })
       notes.push(`public email only, Hunter check: ${domain || 'no domain'}`)
     } else notes.push(`no contact found, Hunter check: ${domain || 'no domain'}`)
   }
@@ -191,18 +192,17 @@ async function seniorFor(master, have, budget) {
     if (got.capped) return { notes: ['credit cap reached'] }
     if (!got.email || got.status === 'left' || got.status === 'unverified' || have.some((h) => h.Email === got.email)) continue
     return {
-      row: { 'Org ID': master['Org ID'], Name: got.name, Title: got.title, Email: got.email, Role: 'Senior Cc', LinkedIn: got.linkedin, Source: 'Apollo', 'Email status': got.status, 'Found on': todayIST(), 'Apollo credits used': 1 },
+      row: { 'Org ID': master['Org ID'], Name: got.name, Title: got.title, Email: got.email, Role: 'Senior Cc', LinkedIn: got.linkedin, Source: 'Apollo', 'Email status': got.status, 'Found on': todayIST() },
       notes: []
     }
   }
   return { notes: ['no suitable senior or other person; thread kept as it is'] }
 }
 
-const emailCell = (cs) => cs.filter((c) => c.Email).map((c) => `${c.Email} (${[c.Name, c.Title].filter(Boolean).join(', ') || c.Role})`).join('\n')
-
 // The job. deadline keeps it inside Embarko's 5-minute call limit.
 export async function findContacts({ deadline = Date.now() + 4 * 60_000 } = {}) {
   const st = getState().settings
+  await holdTaken({ deadline }) // no Apollo credits for organisations another team already mails
   const [outreach, masterRows, contacts] = await Promise.all([fresh('Outreach'), fresh('Partner Master'), fresh('Contacts')])
   const master = Object.fromEntries(masterRows.map((m) => [m['Org ID'], m]))
   const contactsOf = groupBy(contacts, (c) => c['Org ID'])
@@ -220,10 +220,7 @@ export async function findContacts({ deadline = Date.now() + 4 * 60_000 } = {}) 
     if (!m) continue
     const { rows, notes: n } = await contactsForLead(m, budget)
     if (rows.length) await addRows('Contacts', rows)
-    await updateRow('Outreach', o._rowNumber, {
-      "Email Id's": emailCell(rows), LinkedIn: rows.find((r) => r.LinkedIn)?.LinkedIn,
-      'Stage Note': n.join('; ') || `Contacts found: ${rows.length}`
-    })
+    await updateRow('Outreach', o._rowNumber, { 'Stage Note': n.join('; ') || `Contacts found: ${rows.length}` })
     if (n.some((x) => /Hunter check/.test(x))) {
       await raiseAlert({ id: `C-${o['Org ID']}`, orgId: o['Org ID'], type: 'Failure', summary: `${m.Organisation}: ${n.join('; ')}` })
     }

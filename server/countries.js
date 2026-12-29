@@ -1,20 +1,20 @@
 // The countries this bot works in. One entry = one card on the home page and one set of pages (/sg/leads, /uk/leads).
-// Every page and job is shared: a new country only needs an entry here, its flag (creatures.js) and its two sheet tabs.
+// Every page, job and sheet tab is shared: a new country only needs an entry here, its flag (creatures.js) and its research guide.
 import { getState } from './store.js'
 
 export const APP_NAME = 'MSG91 Partner Bot'
 
 // idPrefix: its Org IDs (S001, UK001) say which country a row belongs to.
-// tabs: the ids of its own Partner Master and Outreach tabs; null = not made yet, so it cannot be turned on.
+// ready: false = its research guide is not made yet, so it cannot be turned on.
 // window: when its mails go out, in its own local time.
 export const COUNTRIES = [
-  { key: 'sg', name: 'Singapore', bot: 'Singapore Bot', idPrefix: 'S', tabs: { 'Partner Master': '0', Outreach: '1027173225' }, timeZone: 'Asia/Singapore', clock: 'SGT', window: ['14:00', '16:00'], weekend: 'Sat, Sun' },
-  { key: 'uk', name: 'United Kingdom', the: 'the ', bot: 'UK Bot', idPrefix: 'UK', tabs: null, timeZone: 'Europe/London', clock: 'UK time', window: ['09:30', '11:30'], weekend: 'Sat, Sun' }
+  { key: 'sg', name: 'Singapore', bot: 'Singapore Bot', idPrefix: 'S', ready: true, timeZone: 'Asia/Singapore', clock: 'SGT', window: ['14:00', '16:00'], weekend: 'Sat, Sun' },
+  { key: 'uk', name: 'United Kingdom', the: 'the ', bot: 'UK Bot', idPrefix: 'UK', ready: false, timeZone: 'Europe/London', clock: 'UK time', window: ['09:30', '11:30'], weekend: 'Sat, Sun' }
 ]
 export const countryByKey = (key) => COUNTRIES.find((c) => c.key === key)
 // On or off is a switch in Settings, Countries. Off: no research, contacts, drafts, sending or reply checks for it.
-export const isOn = (c) => !!c.tabs && getState().settings.countriesOn.includes(c.key)
-export const countriesOn = () => { const on = getState().settings.countriesOn; return COUNTRIES.filter((c) => c.tabs && on.includes(c.key)) }
+export const isOn = (c) => c.ready && getState().settings.countriesOn.includes(c.key)
+export const countriesOn = () => { const on = getState().settings.countriesOn; return COUNTRIES.filter((c) => c.ready && on.includes(c.key)) }
 
 // The country of a row, from its Org ID. Rows without one (agent problems) show under the first country.
 const BY_PREFIX = new Map(COUNTRIES.map((c) => [c.idPrefix, c]))

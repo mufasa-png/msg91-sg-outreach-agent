@@ -53,10 +53,11 @@ export async function checkMeetings() {
   const stamp = istStamp()
   const notes = { added: 0, rescheduled: 0, cancelled: 0, done: 0, unmatched: 0 }
 
-  const updateLead = async (o, fields, checkbox) => {
+  // Meeting date on the lead is the day the meeting takes place, not the day it was booked.
+  const updateLead = async (o, fields, meetingDate) => {
     if (!o) return
     await updateRow('Outreach', o._rowNumber, { ...fields, 'Last update': stamp })
-    if (checkbox) await updateRow('Outreach', o._rowNumber, checkbox, { raw: false })
+    if (meetingDate) await updateRow('Outreach', o._rowNumber, { 'Meeting date': meetingDate }, { raw: meetingDate === ' ' })
   }
   const joinUrl = async (b) => {
     try { return (await run('calendly', 'Get_Event_Details', 'v3', { event_id: b.event_id || tail(b.event) }))?.resource?.location?.join_url || '' } catch { return '' }
@@ -72,7 +73,7 @@ export async function checkMeetings() {
       if (b.rescheduled || b.new_invitee) continue
       if (row && row.Status !== 'Cancelled') {
         await updateRow('Meetings', row._rowNumber, { Status: 'Cancelled', 'Last update': stamp })
-        await updateLead(lead(row['Org ID']), { 'Stage Note': `Meeting on ${row['Meeting time (IST)']} cancelled${b.cancellation_reason ? ': ' + b.cancellation_reason : ''}` })
+        await updateLead(lead(row['Org ID']), { 'Stage Note': `Meeting on ${row['Meeting time (IST)']} cancelled${b.cancellation_reason ? ': ' + b.cancellation_reason : ''}` }, ' ')
         await raiseAlert({ id: `MC-${id}`, orgId: row['Org ID'], type: 'Meeting', from: b.email, summary: `${row.Organisation}: ${b.name || b.email} cancelled the meeting on ${row['Meeting time (IST)']} IST.` })
         notes.cancelled++
       }
@@ -92,7 +93,7 @@ export async function checkMeetings() {
     if (old) {
       const when = at(b.start_time)
       await updateRow('Meetings', old._rowNumber, { 'Meeting ID': id, 'Meeting time (IST)': when, Status: 'Upcoming', 'Join link': await joinUrl(b), 'Last update': stamp })
-      await updateLead(lead(old['Org ID']), { 'Stage Note': `Meeting moved to ${when} IST` }, { 'Meeting date': when.slice(0, 10) })
+      await updateLead(lead(old['Org ID']), { 'Stage Note': `Meeting moved to ${when} IST` }, when.slice(0, 10))
       await raiseAlert({ id: `MR-${id}`, orgId: old['Org ID'], type: 'Meeting', from: b.email, summary: `${old.Organisation}: ${b.name || b.email} moved the meeting to ${when} IST.` })
       byId.set(id, old)
       notes.rescheduled++
@@ -108,13 +109,13 @@ export async function checkMeetings() {
       'Meeting ID': id, 'Org ID': match.orgId, Organisation: org.Organisation || o?.Organisation || '', Owner: o?.Owner || org.Owner || '',
       'Booked by': b.name || [b.first_name, b.last_name].filter(Boolean).join(' '), 'Booked email': b.email, 'Meeting time (IST)': when,
       Status: Date.parse(b.end_time) < now ? 'Done' : 'Upcoming', 'Join link': await joinUrl(b), 'Matched by': match.by,
-      'Booked at': at(b.created_at), 'Last update': stamp
+      'Last update': stamp
     }
     await addRows('Meetings', [meeting])
     byId.set(id, meeting)
     // The lead moves to In conversation and its follow-ups stop (approved mails are skipped at send time).
     await updateLead(o, { 'Org Stage': 'In conversation', 'Next mail': 'None', 'Stage Note': `Meeting booked for ${when} IST by ${meeting['Booked by'] || b.email}` },
-      { 'Meeting booked': 'TRUE', 'Meeting date': when.slice(0, 10) })
+      when.slice(0, 10))
     await raiseAlert({ id: `MB-${id}`, orgId: match.orgId, type: 'Meeting', from: b.email, summary: `${meeting.Organisation}: ${meeting['Booked by'] || b.email} booked a Discovery Call for ${when} IST (matched by ${low(match.by)}).` })
     notes.added++
   }
