@@ -4,7 +4,7 @@
 import { fresh, addRows, updateRow, run } from './sheet.js'
 import { raiseAlert } from './alerts.js'
 import { getState } from './store.js'
-import { todayIST, istNow, addDays, domainOf, firstEmail, PERSONAL, isTrue, groupBy } from './util.js'
+import { todayIST, istNow, addDays, domainOf, firstEmail, PERSONAL, isTrue, groupBy, firstName, fullName } from './util.js'
 import { COUNTRIES, countryOf } from './countries.js'
 import { holdTaken } from './other-outreach.js'
 
@@ -42,7 +42,7 @@ export function scoreTitle(title, loc = '', place = COUNTRIES[0]) {
 }
 
 const personLoc = (p) => [p.city, p.state, p.country, p.present_raw_address, p.location].filter(Boolean).join(' ')
-const personName = (p) => [p.first_name, p.last_name || p.last_name_obfuscated].filter(Boolean).join(' ').trim() || p.name || ''
+export const personName = (p) => fullName(p.first_name, p.last_name || p.last_name_obfuscated) || p.name || ''
 
 // Answers from Apollo through viaSocket are mapped loosely: the action has no sample result on record.
 // viaSocket's Search_People_by_Filters answers { data: [people], total_entries, ... } (seen 22 Dec 2026).
@@ -180,8 +180,8 @@ async function seniorFor(master, have, budget) {
   const domain = domainOf(master.Website)
   if (!domain) return { notes: ['no domain for senior Cc'] }
   const seniors = await searchPeople(place, domain, { person_filters: { person_seniorities: ['owner', 'founder', 'c_suite', 'partner', 'vp', 'head', 'director'] } }, 50)
-  const haveNames = new Set(have.map((c) => c.Name.toLowerCase().split(' ')[0]))
-  const notOnThread = (p) => p.id && !haveNames.has(String(p.first_name || '').toLowerCase())
+  const haveNames = new Set(have.map((c) => firstName(c.Name).toLowerCase()))
+  const notOnThread = (p) => p.id && !haveNames.has(firstName(personName(p)).toLowerCase())
   let pick = seniors.filter((p) => notOnThread(p) && SENIOR.test(p.title || ''))
   if (!pick.length) {
     // No senior person left (for example the CXO is already on the thread): the most appropriate person not on it yet.

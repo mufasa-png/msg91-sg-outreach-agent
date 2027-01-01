@@ -31,7 +31,11 @@ export const unfilled = (text) => [...String(text).matchAll(/\[([^\]\n]+)\](?!\(
 
 const usable = (c) => c.Email && !['bounced', 'left'].includes(c['Email status'])
 
-export function buildDraft({ step, outreach, master, contacts, mail1Subject }) {
+// The name Mail 1 greeted this person by. A person may have corrected it, or greeted a public inbox as a team, so follow-ups use the same.
+const greetedAs = (mail1, to) => String(mail1?.To || '').trim().toLowerCase() === to.Email.trim().toLowerCase()
+  ? String(mail1.Body || '').match(/^\s*(?:Hi|Hello|Dear) ([^\n\[\]]+?),?[ \t]*\r?\n/)?.[1] : ''
+
+export function buildDraft({ step, outreach, master, contacts, mail1Subject, mail1 }) {
   const owner = ownerByShort(outreach.Owner)
   const to = contacts.find((c) => c.Role === 'To' && usable(c))
   if (!to) return { error: 'no usable To contact' }
@@ -44,11 +48,13 @@ export function buildDraft({ step, outreach, master, contacts, mail1Subject }) {
     // followUp3 asks for this; the wording matches the other templates.
     'relevant partnerships or founder benefits': 'startup partnerships or founder benefits'
   }
-  const fn = firstName(to.Name)
+  const fn = (step > 1 && greetedAs(mail1, to)) || firstName(to.Name)
   if (fn) values['First Name'] = fn
   if (step > 1 && mail1Subject) values['Original subject'] = mail1Subject
   for (const k of Object.keys(values)) if (!values[k]) delete values[k]
-  const { subject, body } = renderEmail(STEP_TEMPLATE[step], values)
+  const { subject, body: text } = renderEmail(STEP_TEMPLATE[step], values)
+  // Mails 4 and 5 greet "[First Name] and [Organisation] team": a public inbox already greeted as a team is not named twice.
+  const body = / team$/i.test(fn) ? text.replace(`Hi ${fn} and ${values.Organisation} team,`, () => `Hi ${fn},`) : text
   const gaps = [...new Set([...unfilled(subject), ...unfilled(body)])]
   return { to: to.Email, cc: [...new Set(cc.map((c) => c.Email.toLowerCase()))].join(', '), subject, body, gaps }
 }
@@ -80,7 +86,7 @@ export async function makeDrafts({ mode }) {
     // Not searched yet (it arrived a moment ago): the next run drafts it, no alert needed.
     if (step === 1 && !contactsOf.has(o['Org ID']) && !/Hunter check/i.test(o['Stage Note'] || '')) continue
     const mail1 = mailById.get(`${o['Org ID']}-M1`)
-    const d = buildDraft({ step, outreach: o, master: master[o['Org ID']], contacts: contactsOf.get(o['Org ID']) || [], mail1Subject: o['Mail 1 subject'] || mail1?.Subject })
+    const d = buildDraft({ step, outreach: o, master: master[o['Org ID']], contacts: contactsOf.get(o['Org ID']) || [], mail1Subject: o['Mail 1 subject'] || mail1?.Subject, mail1 })
     if (d.error) { blocked.push(`${o['Org ID']} (${d.error})`); continue }
     if (d.gaps.length) blocked.push(`${id} needs ${d.gaps.join(', ')}`)
     const auto = !d.gaps.length && !needsApproval(step, st, today)

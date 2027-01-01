@@ -82,6 +82,7 @@ await ok('drafts are made for both, and only for countries that are on', async (
 })
 await ok('late drafts move on for one country only; a country that is off is left alone', async () => {
   const due = () => sheet[TAB_IDS.Mails].map((m) => m['Due date'])
+  sheet[TAB_IDS.Mails].forEach((m) => { m['Due date'] = '2026-01-01' }) // so this does not depend on the time of day
   const before = due()
   await rollUnapproved({ countries: [uk] })
   assert.equal(due()[0], before[0]); assert.notEqual(due()[2], before[2])

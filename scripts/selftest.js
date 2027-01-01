@@ -1,8 +1,8 @@
 // Offline checks of the agent logic. No network, no sheet, no sends.
 // Run: VIASOCKET_ORG_ID=0 VIASOCKET_PROJECT_ID=x VIASOCKET_EMBED_SECRET=x node scripts/selftest.js (dummy ids; nothing calls viaSocket)
 import assert from "node:assert/strict"
-import { followUpDate, nextWorkingDay, orgName, istNow } from '../server/util.js'
-import { scoreTitle } from '../server/contacts.js'
+import { followUpDate, nextWorkingDay, orgName, istNow, firstName } from '../server/util.js'
+import { scoreTitle, personName } from '../server/contacts.js'
 import { buildDraft, unfilled, needsApproval } from '../server/drafts.js'
 import { classify, returnDate } from '../server/replies.js'
 import { matchBooking, EVENT_NAME } from '../server/meetings.js'
@@ -58,6 +58,26 @@ ok('follow-ups reply in thread; senior Cc joins at Mail 4', () => {
 ok('a public inbox with no name leaves [First Name] for a person to fill', () => {
   const d = buildDraft({ step: 1, outreach: { Owner: 'Aditi' }, master, contacts: [{ Role: 'To', Name: '', Email: 'hello@example.sg' }] })
   assert.deepEqual(d.gaps, ['[First Name]'])
+})
+ok('people are greeted by their whole given name', () => {
+  for (const [name, hi] of [['Alex Example', 'Alex'], ['Lala Lala Sample', 'Lala Lala'], ['Testa Demo Sample', 'Testa Demo'], ['Sam Demo Test Example', 'Sam'], ['Demo-Lee Sample', 'Demo-Lee'],
+    ['QZ Sample', 'QZ'], ['Testa M', 'Testa'], ['Anna van Dijk', 'Anna'], ['Ali bin Ahmad', 'Ali'], ['Mary J. Tan', 'Mary'], ['  Sam  ', 'Sam'], ['', ''], [undefined, '']]) assert.equal(firstName(name), hi, name)
+  // Apollo says which words are the given name.
+  for (const [first, last, hi] of [['Lala Lala', 'Sample', 'Lala Lala'], ['Sarah', 'Smith Jones', 'Sarah'], ['Mary J.', 'Tan', 'Mary'], ['Mary Jane', '', 'Mary Jane'], ['Sam', 'Lee', 'Sam']]) assert.equal(firstName(personName({ first_name: first, last_name: last })), hi, first + last)
+})
+ok('follow-ups greet people as Mail 1 did', () => {
+  const draft = (step, to, mail1) => buildDraft({ step, outreach: { Owner: 'Aditi' }, master, contacts: [{ Role: 'To', ...to }], mail1Subject: 'S', mail1 })
+  const jo = { Name: 'Josephine Tan', Email: 'jo@example.sg' }
+  assert.match(draft(2, jo, { To: 'Jo@example.sg', Body: 'Hi Jo,\n\nText' }).body, /^Hi Jo,\n/)
+  assert.match(draft(4, jo, { To: 'jo@example.sg', Body: 'Hi Jo,\n\nText' }).body, /^Hi Jo and Example Hub team,\n/)
+  assert.match(draft(2, jo, { To: 'left@example.sg', Body: 'Hi Sam,\n\nText' }).body, /^Hi Josephine,\n/) // another person now
+  assert.match(draft(2, jo, { To: 'jo@example.sg', Body: 'Hi [First Name],\n\nText' }).body, /^Hi Josephine,\n/)
+  assert.match(draft(2, jo).body, /^Hi Josephine,\n/)
+  const inbox = { Name: '', Email: 'hello@example.sg' }
+  for (const step of [2, 3, 4, 5]) {
+    const d = draft(step, inbox, { To: 'hello@example.sg', Body: 'Hi Example Hub team,\n\nText' })
+    assert.deepEqual(d.gaps, []); assert.match(d.body, /^Hi Example Hub team,\n/)
+  }
 })
 ok('mail links are written out in full and clickable', () => {
   for (const [k, m] of Object.entries(emails)) assert.doesNotMatch(m.body, /\]\(https?:/, k)

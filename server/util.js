@@ -51,7 +51,20 @@ export function orgName(s) {
   const full = raw.replace(/\s*\([^)]*\)/g, '').split(/,\s*(?:including|incl\.?|part of|formerly|now)\b/i)[0].replace(/\s*,\s*$/, '').replace(/\s+/g, ' ').trim()
   return full.length > 40 && shorts[0] ? shorts[0] : full
 }
-export const firstName = (s) => String(s || '').trim().split(/\s+/)[0] || ''
+// The name to greet someone by: "Lala Lala Sample" -> "Lala Lala", "Alex Example" -> "Alex".
+// fullName() joins the words inside each half with no-break spaces, so a contact from Apollo keeps its exact split.
+// A name typed with plain spaces: three words are read as two given names and a surname, unless the middle one is an initial or "bin", "van"...
+const NBSP = '\u00a0'
+const glue = (s) => String(s || '').trim().replace(/\s+/g, NBSP)
+export const fullName = (first, last) => [glue(first), glue(last)].filter(Boolean).join(' ')
+const SURNAME_PART = /^(bin|binte|binti|bte|van|von|de|del|della|der|di|da|dos|al|el|st\.?|[a-z]\.?|[sd]\/o)$/i
+export function firstName(s) {
+  const parts = String(s || '').replace(/^[ \t\n]+|[ \t\n]+$/g, '').split(/[ \t\n]+/)
+  const given = parts.some((p) => p.includes(NBSP)) ? parts[0].split(NBSP)
+    : parts.length === 3 && !SURNAME_PART.test(parts[1]) ? parts.slice(0, 2) : parts.slice(0, 1)
+  // More than two given names, or a middle initial ("Mary J."): only the first is used.
+  return given.length === 2 && !/^[a-z]\.?$/i.test(given[1]) ? given.join(' ') : given[0]
+}
 
 export function domainOf(u) {
   const s = String(u || '').trim()
